@@ -271,7 +271,6 @@ function HeroStudy({ windowRef }){
           <div className="pt-portal-body" key="journal">
             <div className="pt-portal-kpis">
               <div className="pt-portal-kpi"><span>MULTI-ACCOUNT</span><strong>Eval + Funded</strong><small>Copy-trade splits</small></div>
-              <div className="pt-portal-kpi"><span>CHART VISION</span><strong>Instant OCR</strong><small>Auto-reads TV charts</small></div>
               <div className="pt-portal-kpi"><span>VOICE + PRIMAX</span><strong>Debrief</strong><small>Synced to Strategy Lab</small></div>
             </div>
             <div className="pt-portal-note">

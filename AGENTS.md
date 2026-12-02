@@ -9,7 +9,7 @@ Architecture overview, deployment setup, non-negotiable invariants, and coding r
 
 ### Main Modules
 - **Strategy Lab (`/lab*`)** — Edge analytics, trade review/tagging, Plotly equity curves, FX Replay/CSV/Excel preview-confirm importer, custom trade fields, tag cleanup, backups, and owner user-access management.
-- **Daily Journal (`/journal`)** — Calendar journal, multi-account trade cards, Lab linking, private Cloudflare R2 WebP screenshots, **Journal Execution Replay** (1m broker fill replay via ProjectX/Dukascopy), **Chart Vision** (on-device Tesseract.js + canvas TradingView reader with Cloudflare Vision fallback), and **Primax** AI assistant.
+- **Daily Journal (`/journal`)** — Calendar journal, multi-account trade cards, Lab linking, private Cloudflare R2 WebP screenshots, **Journal Execution Replay** (1m broker fill replay via ProjectX/Dukascopy), and **Primax** AI assistant.
 - **Backtesting / Multi-Chart Replay (`/backtesting`)** — Up to 3 synchronized `@luxalgo/vela@0.9.3` chart panes with custom drawing engine, deterministic 1m bar simulation (`services/replay_engine.py`), Databento/Dukascopy/QQQ archives, US economic calendar, layouts/templates, and export to Lab/Journal.
 - **Mindset & Compound Edge (`/mindset`)** — Morning prep checklist, 3 server-signed cognitive drills, breathwork timer, Primax check-in, team daily high-score board, **Compound Edge** (365-day 3-pillar score + streak), and 3D brain anatomy viewer (`Three.js`).
 - **Learn & Vision Board (`/learn`)** — Shared learning resources, personal Vision Board, and team Setup Gallery.
@@ -23,7 +23,7 @@ Architecture overview, deployment setup, non-negotiable invariants, and coding r
 ## 2. Tech Stack & Directory Layout
 
 - **Backend (`webapp/`):** FastAPI (`webapp/app.py`, `create_app` factory) running on `uvicorn --workers 1` with OpenAPI/Swagger disabled. Serves `/api/*`, `/auth/callback`, and the built React SPA from `frontend/dist`. Cross-worker coordination (`primus_shared_state` table via `webapp/shared_state.py`) backs Google PKCE verifiers, `Workspaces` cache-invalidation revisions, and Bullpen alert cooldown leases across both SQLite and PostgreSQL.
-- **Frontend (`frontend/`):** React 19 + Vite 8 + Tailwind CSS v4 (scoped with `tw:` prefix alongside consolidated domain CSS layers guarded by `frontend/src/cssArchitecture.test.js`). Client-side SPA routing (`frontend/src/main.jsx` + `frontend/src/paths.js` via `history.pushState` and `primus:navigate`) keeps `<BullpenProvider>` and active Trading Floor calls alive across tab switches between `<SiteExperience/>` and `<App/>` (`/lab*`, including `/lab/tools`). Key packages: `@luxalgo/vela@0.9.3`, `@supabase/supabase-js`, `@jitsi/react-sdk`, `plotly.js-basic-dist-min`, `tesseract.js`, `three` (with bundled `MeshoptDecoder` for the compressed ~2.1 MB `assets/hra-brain-female-v1.3.glb`).
+- **Frontend (`frontend/`):** React 19 + Vite 8 + Tailwind CSS v4 (scoped with `tw:` prefix alongside consolidated domain CSS layers guarded by `frontend/src/cssArchitecture.test.js`). Client-side SPA routing (`frontend/src/main.jsx` + `frontend/src/paths.js` via `history.pushState` and `primus:navigate`) keeps `<BullpenProvider>` and active Trading Floor calls alive across tab switches between `<SiteExperience/>` and `<App/>` (`/lab*`, including `/lab/tools`). Key packages: `@luxalgo/vela@0.9.3`, `@supabase/supabase-js`, `@jitsi/react-sdk`, `plotly.js-basic-dist-min`, `three` (with bundled `MeshoptDecoder` for the compressed ~2.1 MB `assets/hra-brain-female-v1.3.glb`).
 - **Shared Core & Services (`core/`, `services/`, `extensions/`):**
   - `core/db.py` — SQLAlchemy Core schema (`accounts`, `instruments`, `setups`, `trades`, `settings`, `import_mappings`, `backtest_runs`, `bars_cache`, `rule_breaches`), CRUD, `migrate()`, JSON backup/restore.
   - `core/metrics.py`, `core/risk.py`, `core/edge.py`, `core/importers.py`, `core/fills_to_trades.py`, `core/backtest.py`, `core/projectx_api.py` (strictly read-only).
@@ -66,7 +66,7 @@ Architecture overview, deployment setup, non-negotiable invariants, and coding r
    - Never pool `Backtesting` and `Forward testing` (`All` scope) into statistical metrics.
    - Keep `core/projectx_api.py` strictly read-only (no order endpoints).
 7. **CSP & sandboxed iframes (`webapp/app.py`):**
-   - TradingView embeds, Jitsi JaaS, and bundled Tesseract WASM workers rely on the current CSP and sandboxed `srcDoc` setup. Test all three before tightening CSP.
+   - TradingView embeds and Jitsi JaaS rely on the current CSP and sandboxed `srcDoc` setup. Test both before tightening CSP.
 8. **Upload & storage hygiene:**
    - Always close `UploadFile` handles in `try ... finally:` blocks, enforce byte limits in `RequestLimits`, and call `image_storage.discard_unreferenced(...)` when permanently deleting unreferenced images.
 

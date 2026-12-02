@@ -9,7 +9,6 @@ import {WorkspaceEntrance} from './PrimusSignIn';
 import {PrimusHeader, localSitePreview} from './SiteExperience';
 import {PrimusSunbeams} from './components/PrimusAtmosphere';
 import JournalFocusSheet from './components/JournalFocusSheet';
-import SessionRiskGuard from './components/SessionRiskGuard';
 import {Modal, Select} from './components';
 import SlidingSelection from './SlidingSelection';
 import {JournalClock} from './JournalClock';
@@ -36,7 +35,6 @@ const niceDay = day => dayDate(day).toLocaleDateString('en-GB', {day: 'numeric',
 const blank = day => ({day, plan: '', notes: '', lesson: '', mindset: 'Not set', plan_followed: null, traded_today: null, images: [], trades: []});
 const normalize = row => ({...blank(row.day), ...row, trades: row.trades || []});
 const narrative = trade => Object.fromEntries(['id', 'symbol', 'direction', 'strategy', 'time', 'source', 'notes', 'outcome', 'confirmations', 'level', 'timeframe', 'entry_timeframe', 'planned_rr', 'risk_amount', 'net_pnl', 'setup_grade', 'account_id', 'account_ids', 'replay_id'].map(key => [key, trade[key]]));
-const visionFields = {asset: 'symbol', direction: 'direction', entry_timeframe: 'entry_timeframe', key_level: 'level', level_timeframe: 'timeframe'};
 const currencyFmt = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 0});
 const sections = [
   {id: 'plan', label: 'Before the session', title: 'What’s the plan?', placeholder: 'My plan for this session…'},
@@ -268,7 +266,6 @@ export default function JournalPage({theme = 'light'}) {
   const viewer = useRef();
   const entryHeading = useRef(null);
   const focusTrigger = useRef(null);
-  const visionEdits = useRef(new Map());
   const autoSaveTimer = useRef(null);
 
   async function boot() {
@@ -504,16 +501,6 @@ export default function JournalPage({theme = 'light'}) {
   }
 
   function editTrade(id, field, value) {
-    const edits = visionEdits.current.get(id) || {fields: new Set(), confirmations: new Map()};
-    if (field === 'confirmations') {
-      const previous = entry.trades.find(trade => trade.id === id)?.confirmations || [];
-      const selected = new Set(value.map(tag => tag.toLowerCase()));
-      for (const tag of previous) if (!selected.has(tag.toLowerCase())) edits.confirmations.set(tag.toLowerCase(), false);
-      for (const tag of selected) edits.confirmations.set(tag, true);
-    } else if (Object.values(visionFields).includes(field) || field === 'outcome' || field === 'planned_rr') {
-      edits.fields.add(field);
-    }
-    visionEdits.current.set(id, edits);
     setEntry(old => ({...old, trades: old.trades.map(trade => trade.id === id ? {
       ...trade, [field]: value, ...(field === 'account_ids' ? {account_id: value.length === 1 ? value[0] : null} :
         field === 'account_id' ? {account_ids: value == null ? [] : [value]} : {}),
@@ -521,52 +508,8 @@ export default function JournalPage({theme = 'light'}) {
     setDirty(true); setNotice('');
   }
 
-  function applyVision(tradeId, findings, explicit = false) {
-    const edits = visionEdits.current.get(tradeId);
-    const allowed = findings.filter(({kind, value}) => kind === 'confirmation'
-      ? explicit || edits?.confirmations.get(value.toLowerCase()) !== false
-      : Object.hasOwn(visionFields, kind) && !edits?.fields.has(visionFields[kind]));
-    if (!allowed.length) return;
-    if (explicit && edits) {
-      for (const {kind, value} of allowed) if (kind === 'confirmation') edits.confirmations.set(value.toLowerCase(), true);
-    }
-    setEntry(old => ({...old, trades: old.trades.map(trade => {
-      if (trade.id !== tradeId || trade.lab_trade_id) return trade;
-      const next = {...trade};
-      let confirmations = next.confirmations || [];
-      const primary = allowed.find(({kind}) => kind === 'key_level');
-      for (const {kind, value} of allowed) {
-        if (kind === 'confirmation') {
-          if (confirmations.length < 30 && !confirmations.some(tag => tag.toLowerCase() === value.toLowerCase())) confirmations = [...confirmations, value];
-        } else {
-          const field = visionFields[kind];
-          if (kind === 'level_timeframe' && (!primary || Boolean(trade.level && trade.level !== 'Not recorded' && trade.level !== primary.value))) continue;
-          if (!next[field] || next[field] === 'Not recorded') next[field] = value;
-        }
-      }
-      return {...next, confirmations};
-    })}));
-    setDirty(true); setNotice('');
-  }
-
-  function applyProjection(tradeId, value, automatic = false) {
-    const edited = visionEdits.current.get(tradeId)?.fields;
-    setEntry(old => ({...old, trades: old.trades.map(trade => {
-      if (trade.id !== tradeId || trade.lab_trade_id || (trade.direction && trade.direction !== value.direction)) return trade;
-      const addOutcome = value.outcome && trade.net_pnl == null &&
-        (!automatic || (!edited?.has('outcome') && (!trade.outcome || trade.outcome === 'not_recorded')));
-      const addRatio = !automatic || (!edited?.has('planned_rr') && trade.planned_rr == null);
-      const addDirection = !trade.direction && !edited?.has('direction');
-      if (!addOutcome && !addRatio && !addDirection) return trade;
-      return {...trade, ...(addDirection ? {direction: value.direction} : {}),
-        ...(addRatio ? {planned_rr: value.plannedRR} : {}), ...(addOutcome ? {outcome: value.outcome} : {})};
-    })}));
-    setDirty(true); setNotice('');
-  }
-
   function removeTrade(id) {
     if (!window.confirm('Remove this card from the Journal? Its Lab trade stays saved. Screenshots will remain with the day.')) return;
-    visionEdits.current.delete(id);
     edit('trades', entry.trades.filter(trade => trade.id !== id));
     edit('images', entry.images.map(image => image.trade_id === id ? {...image, trade_id: null} : image));
     setExpanded(null);
@@ -645,17 +588,6 @@ export default function JournalPage({theme = 'light'}) {
 
   const dayResult = dailyResult(liveEntryRow);
   const hasDayTrades = entry.trades.some(trade => tradeMatchesFilter(trade, account, accounts));
-  const riskTradeCount = useMemo(
-    () => entry.trades.filter(trade => tradeMatchesFilter(trade, account, accounts)).length,
-    [entry.trades, account, accounts],
-  );
-  const riskDayPnl = useMemo(() => {
-    if (dayResult?.net_pnl != null) return dayResult.net_pnl;
-    const recorded = entry.trades
-      .filter(trade => tradeMatchesFilter(trade, account, accounts) && trade.net_pnl != null && Number.isFinite(Number(trade.net_pnl)))
-      .map(trade => Number(trade.net_pnl));
-    return recorded.length ? Math.round(recorded.reduce((sum, val) => sum + val, 0) * 100) / 100 : null;
-  }, [dayResult?.net_pnl, entry.trades, account, accounts]);
   const monthRows = rows.filter(row => row.day.startsWith(month));
   const knownDays = new Set(rows.map(row => row.day));
 
@@ -901,13 +833,6 @@ export default function JournalPage({theme = 'light'}) {
 
           <JournalPrep day={day} key={day}/>
 
-          <SessionRiskGuard
-            preferences={meta.journal_preferences}
-            dayPnl={riskDayPnl}
-            tradeCount={riskTradeCount}
-            onSaved={value => setMeta(old => ({...old, journal_preferences: value}))}
-          />
-
           {(error || notice) && <div className="pj-day-feedback">
             {error && <div className="pt-journal-error" role="alert">{error}</div>}
             {notice && <div className="pt-journal-success" role="status">{notice}{undoId && <button className="pj-undo" onClick={() => restoreDay(undoId)} disabled={busy}><Undo2 size={15}/> Undo</button>}</div>}
@@ -1057,9 +982,6 @@ export default function JournalPage({theme = 'light'}) {
             onLink={prepareLink}
             canUpload={Boolean(identity.images_enabled ?? localSitePreview())}
             freshTradeId={freshTradeId}
-            visionCloudEnabled={identity.chart_vision_cloud_enabled}
-            onVision={applyVision}
-            onProjection={applyProjection}
             presets={presets}
             onSavePreset={savePreset}
             onDeletePreset={deletePreset}

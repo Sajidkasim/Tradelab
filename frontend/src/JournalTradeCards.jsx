@@ -1,5 +1,4 @@
-import {realisedR} from './journalProjection';
-import AuraVisionUploader from './AuraVisionUploader';
+import {realisedR} from './journalTradeMetrics';
 import {AccountSelector, tradeAccountIds, tradeMatchesFilter} from './JournalReview';
 import CustomTradeFields from './CustomTradeFields';
 import React, {useRef, useState} from 'react';
@@ -76,11 +75,9 @@ function TradeMetrics({trade}) {
 export default function JournalTradeCards({
   entry, meta, palette, accounts, accountFilter, busy, expanded, setExpanded,
   onChange, onSave, saving, savedTrades, dirty, onAdd, onDuplicate, onRemove, onUpload, onRemoveImage, onView,
-  onAddToLab, onLink, canUpload, freshTradeId, visionCloudEnabled, onVision, onProjection,
+  onAddToLab, onLink, canUpload, freshTradeId,
   presets = [], onSavePreset, onDeletePreset,
 }) {
-  const [visionEvidence, setVisionEvidence] = useState(null);
-  const [visionFocus, setVisionFocus] = useState(null);
   const [showArchivedAccounts, setShowArchivedAccounts] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [savingPresetFor, setSavingPresetFor] = useState(null);
@@ -103,15 +100,13 @@ export default function JournalTradeCards({
   }
 
   return <section className="pj-trades" aria-label="Trades taken today">
-    <div className="pj-trades-heading"><div><span className="pt-overline">THE TRADES</span><h3>Trades taken today <span>{visibleTrades.length}</span></h3><p>Keep the setup, decision and chart together. Times use {meta?.journal_preferences?.timezone === 'Europe/London' ? 'UK time' : meta?.journal_preferences?.timezone === 'Etc/GMT+4' ? 'fixed UTC−4' : 'New York time'}.</p></div></div>
-    {!visibleTrades.length && <div className="pj-trades-empty"><FlaskConical size={24}/><div><strong>{accountFilter == null ? 'What did you trade?' : 'No trades for this filter'}</strong><p>{accountFilter == null ? 'Add the trades you took, or leave this empty for a no-trade day.' : 'Switch the Calendar account filter to Active accounts or All accounts to see other trades.'}</p></div></div>}
+    <div className="pj-trades-heading"><div><h3>Trades taken today <span>{visibleTrades.length}</span></h3><p>Trade times use {meta?.journal_preferences?.timezone === 'Europe/London' ? 'UK time' : meta?.journal_preferences?.timezone === 'Etc/GMT+4' ? 'fixed UTC−4' : 'New York time'}.</p></div></div>
+    {!visibleTrades.length && <div className="pj-trades-empty"><FlaskConical size={24}/><div><strong>{accountFilter == null ? 'No trades logged' : 'No trades for this filter'}</strong>{accountFilter != null && <p>Change the calendar account filter to see other trades.</p>}</div></div>}
     <div className="pj-trade-list">{visibleTrades.map((trade, index) => {
       const open = expanded === trade.id;
       const selected = tradeAccountIds(trade);
       const multi = selected.length > 1;
       const assignableAccounts = accounts?.filter(account => showArchivedAccounts || (account.status || 'active') === 'active' || selected.includes(account.id));
-      const evidenceKey = entry.day + ':' + trade.id;
-      const inferred = visionEvidence?.key === evidenceKey ? visionEvidence.values : [];
       const realised = realisedR(trade.net_pnl, trade.risk_amount);
       return <article key={trade.id} className={`pj-trade-card ${open ? 'is-open' : ''} ${trade.id === freshTradeId ? 'is-new' : ''}`} aria-label={`Journal trade ${index + 1}`}>
         <button type="button" className="pj-trade-summary" aria-expanded={open} onClick={() => setExpanded(open ? null : trade.id)}>
@@ -126,18 +121,16 @@ export default function JournalTradeCards({
           <span className="pj-trade-edit-label">{open ? 'Collapse' : 'Edit trade'}</span>
           <ChevronDown size={18}/>
         </button>
-        <TradeMetrics trade={trade}/>
+        {!open && <TradeMetrics trade={trade}/>}
         {open && <div className="pj-trade-body">
-          {!trade.lab_trade_id && <AuraVisionUploader key={`${entry.day}:${trade.id}`}
-            vocabulary={{markets, confirmations: meta?.confirmations || [], levels: meta?.playbook?.levels || [],
-              entryTimeframes: meta?.entry_timeframes || [], levelTimeframes: meta?.level_timeframes || []}}
-            cloudEnabled={Boolean(visionCloudEnabled)} tradeDirection={trade.direction} savedRR={trade.planned_rr} realised={realised} disabled={busy}
-            focusedConfirmation={visionFocus?.key === evidenceKey ? visionFocus.value : undefined}
-            onFindings={findings => setVisionEvidence({key: evidenceKey, values: findings.filter(item => item.kind === 'confirmation').map(item => item.value)})}
-            onDraft={(findings, explicit) => onVision(trade.id, findings, explicit)} onProjection={(value, automatic) => onProjection(trade.id, value, automatic)}
-            onAttach={canUpload && entry.images.length < 6 ? file => onUpload(file, trade.id) : undefined}/>}
-          <fieldset className="pj-outcome"><legend>Trade outcome</legend><div>{outcomes.map(item => <button key={item.value} type="button" aria-pressed={(trade.outcome || 'not_recorded') === item.value} disabled={busy || !!trade.lab_trade_id} onClick={() => onChange(trade.id, 'outcome', item.value)} className={item.value}>{(trade.outcome || 'not_recorded') === item.value && <span aria-hidden="true">✓ </span>}{item.label}</button>)}</div></fieldset>
           <div className="pj-trade-fields">
+            <Select label="Market" value={trade.symbol} onChange={e => onChange(trade.id, 'symbol', e.target.value)} values={[{value: '', label: 'Choose market'}, ...Array.from(new Set([...markets, trade.symbol].filter(Boolean))).map(value => ({value, label: value}))]} disabled={busy || !!trade.lab_trade_id}/>
+            <Select label="Buy or sell" value={trade.direction} onChange={e => onChange(trade.id, 'direction', e.target.value)} values={[{value: '', label: 'Choose direction'}, {value: 'long', label: 'Buy'}, {value: 'short', label: 'Sell'}]} disabled={busy || !!trade.lab_trade_id}/>
+            <VocabularySelect archived={meta?.archived_choices?.strategies} label="Strategy" value={[...choices, ...(meta?.archived_choices?.strategies || [])].includes(trade.strategy) ? trade.strategy : trade.strategy ? '__custom' : ''} onChange={e => onChange(trade.id, 'strategy', e.target.value === '__custom' ? 'New strategy' : e.target.value)} values={[{value: '', label: 'Choose strategy'}, ...choices.map(value => ({value, label: value})), {value: '__custom', label: 'Other strategy…'}]} disabled={busy || !!trade.lab_trade_id}/>
+            <label className="pj-field">Entry time <input type="time" aria-label="Entry time" value={trade.time} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'time', e.target.value)}/></label>
+            {trade.strategy && ![...choices, ...(meta?.archived_choices?.strategies || [])].includes(trade.strategy) && <label className="pj-field pj-wide">Strategy name<input aria-label="Strategy name" maxLength={120} value={trade.strategy} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'strategy', e.target.value)}/></label>}
+            <Select label="Setup grade" value={trade.setup_grade || ''} onChange={e => onChange(trade.id, 'setup_grade', e.target.value)} values={[{value: '', label: 'Choose grade'}, {value: 'A+', label: 'A+ setup'}, {value: 'A', label: 'A setup'}, {value: 'B', label: 'B setup'}]} disabled={busy}/>
+            <Select label="Trade type" value={trade.source} onChange={e => onChange(trade.id, 'source', e.target.value)} values={[{value: 'manual', label: 'Live'}, {value: 'backtest', label: 'Backtesting'}]} disabled={busy || !!trade.lab_trade_id}/>
             {assignableAccounts?.length > 1 && !trade.lab_trade_id ? (
               <fieldset className="pj-confirmations pj-wide">
                 <legend className="pj-acct-fieldset-legend">
@@ -184,16 +177,9 @@ export default function JournalTradeCards({
             ) : (
               <AccountSelector label="Trade account" accounts={assignableAccounts} value={trade.account_id} unassigned disabled={busy || !accounts} onChange={value => onChange(trade.id, 'account_id', value)}/>
             )}
-            <Select label="Market" value={trade.symbol} onChange={e => onChange(trade.id, 'symbol', e.target.value)} values={[{value: '', label: 'Choose market'}, ...Array.from(new Set([...markets, trade.symbol].filter(Boolean))).map(value => ({value, label: value}))]} disabled={busy || !!trade.lab_trade_id}/>
-            <Select label="Buy or sell" value={trade.direction} onChange={e => onChange(trade.id, 'direction', e.target.value)} values={[{value: '', label: 'Choose direction'}, {value: 'long', label: 'Buy'}, {value: 'short', label: 'Sell'}]} disabled={busy || !!trade.lab_trade_id}/>
-            <VocabularySelect archived={meta?.archived_choices?.strategies} label="Strategy" value={[...choices, ...(meta?.archived_choices?.strategies || [])].includes(trade.strategy) ? trade.strategy : trade.strategy ? '__custom' : ''} onChange={e => onChange(trade.id, 'strategy', e.target.value === '__custom' ? 'New strategy' : e.target.value)} values={[{value: '', label: 'Choose strategy'}, ...choices.map(value => ({value, label: value})), {value: '__custom', label: 'Other strategy…'}]} disabled={busy || !!trade.lab_trade_id}/>
-            <label className="pj-field">Entry time <input type="time" aria-label="Entry time" value={trade.time} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'time', e.target.value)}/></label>
-            {trade.strategy && ![...choices, ...(meta?.archived_choices?.strategies || [])].includes(trade.strategy) && <label className="pj-field pj-wide">Strategy name<input aria-label="Strategy name" maxLength={120} value={trade.strategy} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'strategy', e.target.value)}/></label>}
-            <Select label="Setup grade" value={trade.setup_grade || ''} onChange={e => onChange(trade.id, 'setup_grade', e.target.value)} values={[{value: '', label: 'Choose grade'}, {value: 'A+', label: 'A+ setup'}, {value: 'A', label: 'A setup'}, {value: 'B', label: 'B setup'}]} disabled={busy}/>
-            <Select label="Trade type" value={trade.source} onChange={e => onChange(trade.id, 'source', e.target.value)} values={[{value: 'manual', label: 'Live'}, {value: 'backtest', label: 'Backtesting'}]} disabled={busy || !!trade.lab_trade_id}/>
           </div>
-          <details className="pj-setup-result" open={(trade.net_pnl != null || trade.risk_amount != null || (trade.level && trade.level !== 'Not recorded')) || undefined}>
-            <summary>Setup &amp; result <span>Optional · key level, timeframes, R:R and money</span></summary>
+          <section className="pj-setup-result" aria-label="Setup and result">
+            <h4>Setup &amp; result</h4>
             <div className="pj-trade-fields">
               <VocabularySelect label="Key level / PDA" value={trade.level === 'Not recorded' ? '' : trade.level || ''} values={[{value: '', label: 'Choose…'}, ...(meta?.playbook?.levels || [])]} archived={[...(meta?.archived_choices?.levels || []), trade.level]} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'level', e.target.value || 'Not recorded')}/>
               <VocabularySelect label="Key level timeframe" value={trade.timeframe === 'Not recorded' ? '' : trade.timeframe || ''} values={[{value: '', label: 'Choose…'}, ...(meta?.level_timeframes || [])]} archived={[...(meta?.archived_choices?.level_timeframes || []), trade.timeframe]} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'timeframe', e.target.value || 'Not recorded')}/>
@@ -202,11 +188,15 @@ export default function JournalTradeCards({
               <label className="pj-field">Amount risked ($)<input type="number" inputMode="decimal" min="0.01" step="any" aria-label="Amount risked ($)" placeholder="e.g. 50" value={trade.risk_amount ?? ''} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'risk_amount', e.target.value === '' ? null : Number(e.target.value))}/></label>
               <label className="pj-field">Profit / loss ($)<input type="number" inputMode="decimal" step="any" aria-label="Profit / loss ($)" placeholder="e.g. 150 or -50" value={trade.net_pnl ?? ''} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'net_pnl', e.target.value === '' ? null : Number(e.target.value))}/></label>
             </div>
+            <fieldset className="pj-outcome"><legend>Trade outcome</legend><div>{outcomes.map(item => <button key={item.value} type="button" aria-pressed={(trade.outcome || 'not_recorded') === item.value} disabled={busy || !!trade.lab_trade_id} onClick={() => onChange(trade.id, 'outcome', item.value)} className={item.value}>{(trade.outcome || 'not_recorded') === item.value && <span aria-hidden="true">✓ </span>}{item.label}</button>)}</div></fieldset>
+          </section>
+          <details className="pj-confirmation-details">
+            <summary>Entry confirmations{!!trade.confirmations?.length && <span>{trade.confirmations.length} selected</span>}</summary>
+            <fieldset aria-label="Entry confirmations" className="pj-confirmations">
+              <div>{Array.from(new Set([...(meta?.confirmations || []), ...(trade.confirmations || [])])).map(value => <label key={value}>
+                <input type="checkbox" checked={(trade.confirmations || []).includes(value)} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'confirmations', e.target.checked ? [...(trade.confirmations || []), value] : (trade.confirmations || []).filter(item => item !== value))}/>{value}</label>)}</div>
+            </fieldset>
           </details>
-          <fieldset className="pj-confirmations"><legend>Entry confirmations</legend><div>{Array.from(new Set([...(meta?.confirmations || []), ...(trade.confirmations || [])])).map(value => <label key={value}
-            onMouseEnter={() => setVisionFocus({key: evidenceKey, value})} onMouseLeave={() => setVisionFocus(null)}
-            onFocus={() => setVisionFocus({key: evidenceKey, value})} onBlur={() => setVisionFocus(null)}>
-            <input type="checkbox" checked={(trade.confirmations || []).includes(value)} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'confirmations', e.target.checked ? [...(trade.confirmations || []), value] : (trade.confirmations || []).filter(item => item !== value))}/>{value}{inferred.includes(value) && (trade.confirmations || []).includes(value) && <span aria-label="Chart auto-fill" title="Chart auto-fill">✧</span>}</label>)}</div></fieldset>
           {Boolean(meta?.custom_trade_fields?.length) && <div className="pj-trade-fields">
             <CustomTradeFields definitions={meta.custom_trade_fields} value={trade.custom_fields || {}}
               disabled={busy || Boolean(trade.lab_trade_id)}
