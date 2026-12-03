@@ -169,3 +169,33 @@ test('Journal equity curve defaults to active accounts and excludes blown accoun
   await page.setViewportSize({width: 390, height: 844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('passing an evaluation sets up one linked funded account', async ({page}) => {
+  const origin = 'http://127.0.0.1:8119';
+  await page.goto(origin + '/journal?view=accounts');
+  const session = await (await page.request.get(origin + '/api/session')).json();
+  const headers = {'X-Primus-CSRF': session.csrf, Origin: origin};
+  const response = await page.request.post(origin + '/api/journal-accounts', {
+    headers, data:{name:'NQ Eval to Fund', starting_balance:50000, account_type:'Eval', firm:'Example Firm'},
+  });
+  expect(response.ok()).toBeTruthy();
+  await page.reload();
+  const mark = page.getByRole('button',{name:'Mark NQ Eval to Fund passed'});
+  const dialog = page.getByRole('dialog',{name:'Set up funded account'});
+  await mark.click();
+  await expect(dialog.getByLabel('Starting balance ($)',{exact:true})).toHaveValue('50000');
+  await expect(dialog.getByLabel('Prop firm / broker',{exact:true})).toHaveValue('Example Firm');
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(mark).toBeVisible();
+  await mark.click();
+  await dialog.getByLabel('Funded account name',{exact:true}).fill('NQ Funded Account');
+  await dialog.getByLabel('Activation fee ($)',{exact:true}).fill('120');
+  await dialog.getByRole('button',{name:'Create funded account',exact:true}).click();
+  const funded = page.locator('.pj-account-row').filter({hasText:'NQ Funded Account'});
+  await expect(funded).toContainText('From NQ Eval to Fund');
+  await expect(funded).toContainText('Fee $120.00');
+  await page.getByRole('button',{name:/^Passed \(/}).click();
+  const passed = page.locator('.pj-account-row').filter({hasText:'NQ Eval to Fund'});
+  await passed.getByRole('button',{name:'Open funded account',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Edit account'}).getByLabel('Account name',{exact:true})).toHaveValue('NQ Funded Account');
+});

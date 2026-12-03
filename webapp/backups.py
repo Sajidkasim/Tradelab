@@ -24,6 +24,14 @@ def validate(payload):
     ids = [row.get('id') for row in data['accounts']]
     if any(not isinstance(value, int) or value <= 0 for value in ids) or len(set(ids)) != len(ids):
         raise ValueError('The backup contains invalid account references.')
+    children = set()
+    for account in data['accounts']:
+        parent = account.get('funded_from_account_id')
+        if parent is None:
+            continue
+        if type(parent) is not int or parent not in ids or parent == account['id'] or parent in children:
+            raise ValueError('The backup contains invalid funded account links.')
+        children.add(parent)
     for row in data['trades']:
         if row.get('account_id') is not None and row['account_id'] not in ids:
             raise ValueError('A trade refers to an account missing from this backup.')

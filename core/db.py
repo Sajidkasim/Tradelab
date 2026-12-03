@@ -42,6 +42,8 @@ accounts_t = Table(
     Column("fee_paid", Float, nullable=False, default=0.0, server_default="0"),
     Column("payouts_total", Float, nullable=False, default=0.0, server_default="0"),
     Column("closed_at", String(32)),
+    Column("activated_on", String(10)),
+    Column("funded_from_account_id", Integer),
     Column("daily_loss_limit", Float, nullable=False),
     Column("max_trailing_drawdown", Float, nullable=False),
     Column("max_contracts", Integer, default=5),
@@ -313,6 +315,27 @@ class Database:
             res = conn.execute(accounts_t.insert().values(**d))
             return int(res.inserted_primary_key[0])
 
+    def promote_evaluation(self, account_id: int, funded: Account, passed_on: str) -> tuple[int, int] | None:
+        """Save the pass and its funded successor together. Repeated requests reuse the successor."""
+        with self.engine.begin() as conn:
+            # Write first so concurrent requests serialize on the evaluation before checking for a successor.
+            updated = conn.execute(accounts_t.update().where(
+                accounts_t.c.id == account_id, accounts_t.c.account_type == "Eval",
+                accounts_t.c.status.in_(("active", "passed")),
+            ).values(status="passed", closed_at=func.coalesce(accounts_t.c.closed_at, passed_on)))
+            if not updated.rowcount:
+                return None
+            existing = conn.scalar(select(accounts_t.c.id).where(
+                accounts_t.c.funded_from_account_id == account_id,
+            ).order_by(accounts_t.c.id).limit(1))
+            if existing is not None:
+                return account_id, existing
+            values = asdict(funded)
+            values.pop("id")
+            values["funded_from_account_id"] = account_id
+            inserted = conn.execute(accounts_t.insert().values(**values))
+            return account_id, int(inserted.inserted_primary_key[0])
+
     def accounts(self) -> list[Account]:
         with self.engine.connect() as conn:
             rows = conn.execute(select(accounts_t).order_by(accounts_t.c.id)).mappings().all()
@@ -336,7 +359,10 @@ class Database:
             in_use = select(trades_t.c.id).where(trades_t.c.account_id == account_id).exists()
             other = accounts_t.alias("other")
             has_other = select(other.c.id).where(other.c.id != account_id).exists()
-            result = conn.execute(accounts_t.delete().where(accounts_t.c.id == account_id, ~in_use, has_other))
+            has_successor = select(other.c.id).where(other.c.funded_from_account_id == account_id).exists()
+            result = conn.execute(accounts_t.delete().where(
+                accounts_t.c.id == account_id, ~in_use, ~has_successor, has_other,
+            ))
             return result.rowcount == 1
 
     # ---- setups ----------------------------------------------------------
@@ -674,8 +700,10 @@ class Database:
                     r = {k: v for k, v in r.items() if k in table.c}
                     for k in dt_cols & set(r):
                         r[k] = pd.to_datetime(r[k]).to_pydatetime() if r[k] else None
-                    if "id" in r and not replace:
-                        r.pop("id")
+                    if not replace:
+                        r.pop("id", None)
+                        if name == "accounts":
+                            r.pop("funded_from_account_id", None)
                     try:
                         if replace:
                             conn.execute(table.insert().values(**r))

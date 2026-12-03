@@ -81,6 +81,8 @@ class Account:
     fee_paid: float = 0.0
     payouts_total: float = 0.0
     closed_at: Optional[str] = None
+    activated_on: Optional[str] = None
+    funded_from_account_id: Optional[int] = None
 
 
 @dataclass

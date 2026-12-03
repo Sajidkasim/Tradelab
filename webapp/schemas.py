@@ -18,6 +18,15 @@ class JournalAccount(StrictModel):
     fee_paid: float = Field(default=0.0, ge=0, le=1_000_000)
     payouts_total: float = Field(default=0.0, ge=0, le=10_000_000)
     closed_at: date | None = None
+    activated_on: date | None = None
+
+
+class JournalFundedSetup(StrictModel):
+    name: Annotated[str, Field(min_length=1, max_length=120)]
+    starting_balance: Annotated[float, Field(gt=0)]
+    firm: str = Field(default="", max_length=60)
+    fee_paid: float = Field(default=0.0, ge=0, le=1_000_000)
+    activated_on: date
 
 
 class JournalAccountPreset(StrictModel):

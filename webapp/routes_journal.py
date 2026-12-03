@@ -31,7 +31,7 @@ from core.registry import COACH_PROVIDERS, load_extensions
 from . import compound_edge, daily_journal, journal_preferences, journal_replay, primax_memory
 from .image_storage import StorageUnavailable
 from .mail_delivery import send_gmail
-from .schemas import DailyEntry, JournalAccount, JournalAccountPresets, JournalTradeLink
+from .schemas import DailyEntry, JournalAccount, JournalAccountPresets, JournalFundedSetup, JournalTradeLink
 
 
 class AuraTurn(BaseModel):
@@ -82,6 +82,8 @@ def journal_reset_snapshot(database):
         records[key] = database.get_setting(key, {})
     accounts = [asdict(account) for account in database.accounts()]
     retained = database.accounts_with_history()
+    retained |= {account["funded_from_account_id"] for account in accounts
+                 if account["id"] in retained and account["funded_from_account_id"] is not None}
     return records, accounts, retained
 
 
@@ -129,16 +131,25 @@ def mount(app, config, workspace, check_write, db):
             raise HTTPException(422, "Enter an account name.")
         if "firm" in values:
             values["firm"] = values["firm"].strip()
-        if "closed_at" in values and values["closed_at"] is not None:
-            values["closed_at"] = values["closed_at"].isoformat()
+        for field in ("closed_at", "activated_on"):
+            if values.get(field) is not None:
+                values[field] = values[field].isoformat()
         if account_id is None:
             if values.get("status") in ("blown", "passed") and not values.get("closed_at"):
                 values["closed_at"] = date.today().isoformat()
             account = Account(**values, daily_loss_limit=0, max_trailing_drawdown=0)
         else:
-            existing = next((item for item in database.accounts() if item.id == account_id), None)
+            accounts = database.accounts()
+            existing = next((item for item in accounts if item.id == account_id), None)
             if existing is None:
                 raise HTTPException(404, "Account not found.")
+            has_successor = any(account.funded_from_account_id == account_id for account in accounts)
+            if values.get("account_type", existing.account_type) != existing.account_type and (
+                existing.funded_from_account_id is not None or has_successor
+            ):
+                raise HTTPException(409, "The account type is fixed for linked evaluation and funded accounts.")
+            if has_successor and values.get("status", existing.status) != "passed":
+                raise HTTPException(409, "This evaluation is marked Passed because it has a linked funded account.")
             if "status" in values and "closed_at" not in values:
                 if values["status"] in ("blown", "passed") and existing.status == "active" and not existing.closed_at:
                     values["closed_at"] = date.today().isoformat()
@@ -185,6 +196,29 @@ def mount(app, config, workspace, check_write, db):
             app.state.workspaces.bump(member["key"])
             return result
 
+    @app.post("/api/journal-accounts/{account_id}/funded")
+    def set_up_funded_account(account_id: int, payload: JournalFundedSetup, request: Request, member=Depends(workspace)):
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(422, "Enter a funded account name.")
+        funded = Account(
+            name=name, starting_balance=payload.starting_balance, account_type="Funded",
+            status="active", firm=payload.firm.strip(), fee_paid=payload.fee_paid,
+            activated_on=payload.activated_on.isoformat(), daily_loss_limit=0, max_trailing_drawdown=0,
+        )
+        database = db(request, member)
+        with app.state.workspaces.workspace_lock(member["key"]):
+            try:
+                linked = database.promote_evaluation(account_id, funded, date.today().isoformat())
+            except IntegrityError:
+                raise HTTPException(409, "An account with that name already exists.") from None
+            if linked is None:
+                raise HTTPException(409, "Choose an active or passed evaluation from your Journal.")
+            evaluation_id, funded_id = linked
+            accounts = {account.id: account for account in database.accounts()}
+            app.state.workspaces.bump(member["key"])
+            return {"evaluation": asdict(accounts[evaluation_id]), "funded": asdict(accounts[funded_id])}
+
     @app.delete("/api/journal-accounts/{account_id}")
     def remove_journal_account(account_id: int, request: Request, member=Depends(workspace)):
         database = db(request, member)
@@ -198,6 +232,8 @@ def mount(app, config, workspace, check_write, db):
                 accounts = database.accounts()
                 if not any(account.id == account_id for account in accounts):
                     raise HTTPException(404, "Account not found.")
+                if any(account.funded_from_account_id == account_id for account in accounts):
+                    raise HTTPException(409, "This evaluation is linked to a funded account.")
                 if len(accounts) == 1:
                     raise HTTPException(409, "Keep at least one account for trades and imports.")
                 raise HTTPException(409, "This account has linked trades and cannot be deleted.")

@@ -631,3 +631,48 @@ def test_journal_equity_defaults_to_active_accounts_and_tracks_prop_ledger(draft
     assert transcribed.status_code == 200
     assert transcribed.json() == {'text': 'Waited for London sweep and took NQ long.'}
     assert daily_journal.voice_transcribe_enabled() is True
+
+
+@pytest.mark.parametrize('already_passed', [False, True])
+def test_funded_setup_preserves_evaluation_and_creates_one_linked_account(draft, already_passed):
+    client, _, state = draft
+    login(client, state)
+    accounts_url = '/api/journal-accounts'
+    evaluation = client.post(accounts_url, json={
+        'name': 'NQ evaluation', 'account_type': 'Eval', 'starting_balance': 50000, 'firm': 'Example Firm',
+        'fee_paid': 45, **({'status': 'passed', 'closed_at': '2026-08-20'} if already_passed else {}),
+    }).json()
+    evaluation_id = evaluation['id']
+    day = '/api/journal/2026-08-19'
+    trade = {**journal_card(), 'account_id': evaluation_id, 'net_pnl': 200}
+    assert client.put(day, json={'trades': [trade]}).status_code == 200
+    route = f'{accounts_url}/{evaluation_id}/funded'
+    payload = {
+        'name': 'NQ funded', 'starting_balance': 51000, 'firm': 'Example Firm',
+        'fee_paid': 125, 'activated_on': '2026-08-21',
+    }
+    # A failed insert rolls back any attempt to mark the evaluation as passed.
+    assert client.post(route, json={**payload, 'name': evaluation['name']}).status_code == 409
+    accounts = client.get(accounts_url).json()
+    assert next(account for account in accounts if account['id'] == evaluation_id) == evaluation
+
+    response = client.post(route, json=payload)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['evaluation']['status'] == 'passed'
+    assert result['evaluation']['fee_paid'] == 45
+    assert result['evaluation']['closed_at']
+    if already_passed:
+        assert result['evaluation']['closed_at'] == evaluation['closed_at']
+    funded = result['funded']
+    assert funded['status'] == 'active' and funded['account_type'] == 'Funded'
+    assert funded['funded_from_account_id'] == evaluation_id
+    assert funded['payouts_total'] == 0
+    assert all(funded[key] == value for key, value in payload.items())
+    assert client.post(route, json=payload).json() == result
+    assert len(client.get(accounts_url).json()) == len(accounts) + 1
+    assert client.get(day).json()['trades'][0]['account_id'] == evaluation_id
+    assert client.put(f'{accounts_url}/{evaluation_id}', json={
+        'name': evaluation['name'], 'account_type': 'Eval', 'starting_balance': 50000, 'status': 'active',
+    }).status_code == 409
+    assert client.post(f'{accounts_url}/{funded["id"]}/funded', json=payload).status_code == 409
