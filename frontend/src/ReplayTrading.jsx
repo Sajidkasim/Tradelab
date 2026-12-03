@@ -6,7 +6,8 @@ import ReplaySetupFields,{emptyReplaySetup} from './ReplaySetupFields';
 import {Modal,Button,Select,Field} from './components';
 const cash=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(v);
 export default function ReplayTrading({onOpenClose,qty,setQty,session,frame,projection,cursor,price,playing,setPlaying,speed,setSpeed,step,setStep,next,onContinue,onAction,onSave,onError,disabled,finished,saving,saveError,comparison,bars,onCursor,journal={}}){
- const decimals=session.instrument==='XAUUSD'?3:session.price_source?5:2;
+ const tick = session.tick_size || 0.25;
+ const decimals = String(tick).split('.')[1]?.length || 0;
  const [jumpSettings,setJumpSettings]=useState(()=>savedJumpSettings(localStorage.getItem('primus-replay-jumps'))),[jumpMenu,setJumpMenu]=useState(false),[jumpEditor,setJumpEditor]=useState(null);
  const jumpRef=useRef(null);
  useEffect(()=>{if(!jumpMenu)return;const close=e=>{if(e.type==='keydown'?e.key==='Escape':!jumpRef.current?.contains(e.target))setJumpMenu(false)};document.addEventListener('pointerdown',close);document.addEventListener('keydown',close);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)}},[jumpMenu]);
@@ -14,6 +15,9 @@ export default function ReplayTrading({onOpenClose,qty,setQty,session,frame,proj
  async function jump(){setPlaying(false);setJumpMenu(false);setPending(true);try{let at=nextSessionCursor(bars,cursor,jumpSettings[jumpSettings.favorite]);if(at==null&&session.next_day){const reply=await onContinue();at=nextSessionCursor(reply.sample.markets[session.root].bars,cursor,jumpSettings[jumpSettings.favorite])}if(at==null){onError('No matching session time is loaded yet. Continue replay to load the next trading day.');return}onCursor(at)}catch(e){onError(e.message)}finally{setPending(false)}}
  const [transferSuccess,setTransferSuccess]=useState(false);
  const [transfer,setTransfer]=useState(null),[transferSetup,setTransferSetup]=useState(emptyReplaySetup),[destination,setDestination]=useState('both'),[transferMessage,setTransferMessage]=useState('');
+ const [transferRisk, setTransferRisk] = useState('');
+ const hasEntryRisk = transfer?.original_stop != null &&
+   (transfer.entry - transfer.original_stop) * (transfer.side === 'buy' ? 1 : -1) > 0;
  const [type,setType]=useState('market'),[ticket,setTicket]=useState(null),[orders,setOrders]=useState(false),[stop,setStop]=useState(''),[target,setTarget]=useState(''),[pending,setPending]=useState(false);
  const [journalOpen,setJournalOpen]=useState(false),[research,setResearch]=useState(()=>({...emptyReplaySetup,...journal})),[journalMessage,setJournalMessage]=useState('');
  function currentSetup(setup) {
@@ -44,7 +48,23 @@ export default function ReplayTrading({onOpenClose,qty,setQty,session,frame,proj
   if(half<1)return;
   await run('close',{close_qty:half,close_price:null});
  }
- async function sendTrade(event){event.preventDefault();setPending(true);try{if(!transferSetup.strategy.trim())throw Error('Choose a strategy before sending this trade.');await onSave();await api(`/backtesting/sessions/${session.id}/export`,{method:'POST',body:{entry_cursor:transfer.entry_cursor,destination,strategy:transferSetup.strategy,setup:currentSetup(transferSetup)}});setTransferSuccess(true);setTransferMessage(`Trade sent to ${destination==='both'?'Strategy Lab and Journal':destination==='lab'?'Strategy Lab':'Journal'}. Sending it again won’t create a duplicate.`)}catch(e){setTransferSuccess(false);setTransferMessage(e.message)}finally{setPending(false)}}
+ async function sendTrade(event) {
+  event.preventDefault();
+  setPending(true);
+  try {
+   if (!transferSetup.strategy.trim()) throw Error('Choose a strategy before sending this trade.');
+   await onSave();
+   await api(`/backtesting/sessions/${session.id}/export`, {method: 'POST', body: {
+    entry_cursor: transfer.entry_cursor, destination, strategy: transferSetup.strategy,
+    setup: currentSetup(transferSetup), risk_amount: !hasEntryRisk && transferRisk ? Number(transferRisk) : null,
+   }});
+   setTransferSuccess(true);
+   setTransferMessage(`Trade sent to ${destination === 'both' ? 'Strategy Lab and Journal' : destination === 'lab' ? 'Strategy Lab' : 'Journal'}. Sending it again won’t create a duplicate.`);
+  } catch (e) {
+   setTransferSuccess(false);
+   setTransferMessage(e.message);
+  } finally {setPending(false);}
+ }
  return <>
  {journalOpen&&<Modal title="Backtesting journal" onClose={()=>setJournalOpen(false)}><div className="stack"><p>Record this session’s setup. Completed trades can be sent to your Strategy Lab from Trades.</p><ReplaySetupFields value={research} onChange={setResearch} catalog={catalog} loading={catalogLoading}/>{catalogError&&<p role="alert">{catalogError}</p>}{journalMessage&&<p role="status">{journalMessage}</p>}<Button variant="primary" disabled={catalogLoading||Boolean(catalogError)||!catalog} onClick={saveJournal}>Save journal</Button></div></Modal>}
 
@@ -75,8 +95,31 @@ export default function ReplayTrading({onOpenClose,qty,setQty,session,frame,proj
   </div>
  </div>
  {jumpEditor&&<Modal title="Session jump settings" onClose={()=>setJumpEditor(null)}><p>Session times use New York time, including daylight saving. Choose the shortcut shown under the arrow.</p><div className="stack">{Object.entries(names).map(([key,name])=><div className="bt-jump-row" key={key}><label><input type="radio" name="jump-favorite" checked={jumpEditor.favorite===key} onChange={()=>setJumpEditor(v=>({...v,favorite:key}))}/>{name}</label><input aria-label={`${name} start`} type="time" value={jumpEditor[key]} onChange={e=>setJumpEditor(v=>({...v,[key]:e.target.value}))}/></div>)}</div><div className="settings-actions"><Button variant="primary" onClick={()=>{if(Object.keys(names).some(k=>!validClockTime(jumpEditor[k]))){onError('Choose a valid start time.');return}setJumpSettings(jumpEditor);localStorage.setItem('primus-replay-jumps',JSON.stringify(jumpEditor));setJumpEditor(null)}}>Save jump settings</Button><Button onClick={()=>setJumpEditor(null)}>Cancel</Button></div></Modal>}
- {transfer&&<Modal title="Send practice trade" onClose={()=>setTransfer(null)}><form className="stack" onSubmit={sendTrade}><p>This sends the simulated result and fees to your own workspace.</p><ReplaySetupFields value={transferSetup} onChange={setTransferSetup} catalog={catalog} loading={catalogLoading}/>{catalogError&&<p role="alert">{catalogError}</p>}<Select label="Send to" values={[{value:'both',label:'Strategy Lab and Journal'},{value:'lab',label:'Strategy Lab'},{value:'journal',label:'Journal'}]} value={destination} onChange={e=>setDestination(e.target.value)}/>{transferMessage&&<div className={transferSuccess?'bt-transfer-success':'notice error'} role={transferSuccess?'status':'alert'}>{transferSuccess&&<CheckCircle2 size={22}/>}<strong>{transferMessage}</strong></div>}<Button type="submit" disabled={catalogLoading||Boolean(catalogError)||!catalog||!transferSetup.strategy.trim()} busy={pending}>Send trade</Button></form></Modal>}
- {ticket&&<Modal title={ticket.settings?'Stops & target':`${ticket.side==='buy'?'Buy':'Sell'} ${type} · ${session.instrument}`} className="bt-order-modal" onClose={()=>!pending&&setTicket(null)}><form className="stack" onSubmit={e=>{e.preventDefault();ticket.settings?setTicket(null):run('order',{side:ticket.side,type,qty:Number(qty),price:Number(ticket.price),stop:stop===''?null:Number(stop),target:target===''?null:Number(target)})}}>{!ticket.settings&&<Field label="Order price"><input required autoFocus type="number" step="0.25" min="0.25" value={ticket.price} onChange={e=>setTicket(t=>({...t,price:e.target.value}))}/></Field>}<div className="form-grid two"><Field label="Stop loss price (optional)"><input type="number" min="0.25" step="0.25" value={stop} onChange={e=>setStop(e.target.value)} placeholder="No stop"/></Field><Field label="Take profit price (optional)"><input type="number" min="0.25" step="0.25" value={target} onChange={e=>setTarget(e.target.value)} placeholder="No target"/></Field></div><small>Applies to your next entry. Market orders wait for the next one-minute candle. Prices must use 0.25-point ticks.</small>{saveError&&<p role="alert">{saveError}</p>}<div className="settings-actions"><Button type="submit" variant="primary" busy={pending}>{ticket.settings?'Use these levels':`Place ${ticket.side} ${type}`}</Button><Button type="button" disabled={pending} onClick={()=>setTicket(null)}>Cancel</Button></div></form></Modal>}
+ {transfer&&<Modal title="Send practice trade" onClose={()=>{setTransfer(null);setTransferRisk('')}}>
+  <form className="stack" onSubmit={sendTrade}>
+   <p>The Journal keeps a practice record. Practice P&amp;L is separate from account performance.</p>
+   <ReplaySetupFields value={transferSetup} onChange={setTransferSetup} catalog={catalog} loading={catalogLoading}/>
+   {catalogError&&<p role="alert">{catalogError}</p>}
+   {!hasEntryRisk && <Field label="Original risk ($)" hint="Optional. Enter the amount planned for the trade. Leave it blank to keep this result out of R statistics.">
+    <input type="number" min="0.01" max="1000000000" step="0.01" value={transferRisk} onChange={e=>setTransferRisk(e.target.value)}/>
+   </Field>}
+   <Select label="Send to" values={[{value:'both',label:'Strategy Lab and Journal'},{value:'lab',label:'Strategy Lab'},{value:'journal',label:'Journal'}]} value={destination} onChange={e=>setDestination(e.target.value)}/>
+   {transferMessage&&<div className={transferSuccess?'bt-transfer-success':'notice error'} role={transferSuccess?'status':'alert'}>{transferSuccess&&<CheckCircle2 size={22}/>}<strong>{transferMessage}</strong></div>}
+   <Button type="submit" disabled={catalogLoading||Boolean(catalogError)||!catalog||!transferSetup.strategy.trim()} busy={pending}>Send trade</Button>
+  </form>
+ </Modal>}
+ {ticket&&<Modal title={ticket.settings?'Stops & target':`${ticket.side==='buy'?'Buy':'Sell'} ${type} · ${session.instrument}`} className="bt-order-modal" onClose={()=>!pending&&setTicket(null)}>
+  <form className="stack" onSubmit={e=>{e.preventDefault();ticket.settings?setTicket(null):run('order',{side:ticket.side,type,qty:Number(qty),price:Number(ticket.price),stop:stop===''?null:Number(stop),target:target===''?null:Number(target)})}}>
+   {!ticket.settings && <Field label="Order price"><input required autoFocus type="number" step={tick} min={tick} value={ticket.price} onChange={e=>setTicket(t=>({...t,price:e.target.value}))}/></Field>}
+   <div className="form-grid two">
+    <Field label="Stop loss price (optional)"><input type="number" min={tick} step={tick} value={stop} onChange={e=>setStop(e.target.value)} placeholder="No stop"/></Field>
+    <Field label="Take profit price (optional)"><input type="number" min={tick} step={tick} value={target} onChange={e=>setTarget(e.target.value)} placeholder="No target"/></Field>
+   </div>
+   <small>Applies to your next entry. Market orders wait for the next one-minute candle. Price increment {tick}.</small>
+   {saveError&&<p role="alert">{saveError}</p>}
+   <div className="settings-actions"><Button type="submit" variant="primary" busy={pending}>{ticket.settings?'Use these levels':`Place ${ticket.side} ${type}`}</Button><Button type="button" disabled={pending} onClick={()=>setTicket(null)}>Cancel</Button></div>
+  </form>
+ </Modal>}
  {orders&&<Modal title="Session trades" className="bt-trades-modal" onClose={()=>setOrders(false)}><p>{session.name} · {session.instrument} · {session.day}</p><div className="bt-trade-totals"><span>Balance <strong>{cash(frame.balance)}</strong></span><span>Equity <strong>{cash(frame.equity)}</strong></span><span>Closed trades <strong>{closed.length}</strong></span></div>{frame.position&&<div className="bt-trade-position"><strong>{frame.position.side==='buy'?'Long':'Short'} {frame.position.qty} {session.instrument}</strong><p>Entry {frame.position.entry} · Stop {frame.position.stop??'—'} · Target {frame.position.target??'—'}</p><Button disabled={disabled||pending||frame.position.closing} onClick={()=>{setOrders(false);setPlaying(false);onOpenClose()}}>{frame.position.closing?'Closing next candle…':'Close position'}</Button></div>}{frame.order&&<div className="bt-trade-position"><strong>Pending {frame.order.side} {frame.order.type}</strong><p>{frame.order.qty} {session.instrument} · {frame.order.price??'Next open'}</p><Button disabled={pending||disabled} onClick={()=>run('cancel')}>Cancel order</Button></div>}<div className="bt-trade-ledger">{closed.length===0?<p>No closed trades yet. Your results appear as replay reaches each exit.</p>:closed.slice().reverse().map((item,i)=><article key={`${item.entry_cursor}-${i}`}><div><strong>{item.side==='buy'?'Buy':'Sell'} {item.qty} {item.instrument}</strong><small>{new Date(item.entry_time).toISOString().slice(11,16)} → {new Date(item.exit_time).toISOString().slice(11,16)} UTC · {item.reason}{item.partial_exits?.length>0&&` · ${item.partial_exits.length} partial exits`}</small></div><div><span>{item.entry.toFixed(decimals)} → {item.exit.toFixed(decimals)}</span><small>{item.partial_exits?.length>0&&'Average exit · '}Fees {cash(item.fees)}</small></div><strong className={item.net>=0?'bt-profit':'bt-loss'}>{cash(item.net)}</strong><Button onClick={()=>{setTransfer(item);setTransferSetup({...research,checklist:[...(research.checklist||[])]});setTransferMessage('');setTransferSuccess(false)}}>Send to Lab / Journal</Button></article>)}</div><small>Simulation only · Stops win ambiguous candles · No real orders are sent.</small></Modal>}
  </>;
 }

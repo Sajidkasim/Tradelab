@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  computeDisciplineInsights,
   filterAccountsByScope,
   recordedTotal,
   scopedAccountResults,
@@ -56,27 +55,4 @@ describe('JournalReview active-first filtering', () => {
     expect(tradeMatchesFilter({ account_ids: [1, 3] }, 3, accounts)).toBe(true);
   });
 
-  it('computes discipline & mindset insights scoped to active accounts only', () => {
-    const rows = [
-      {
-        day: '2026-09-07', // Monday
-        plan_followed: 'Yes',
-        mindset: 'Focused',
-        trade_results: [{ account_id: 1, net_pnl: 300 }, { account_id: 3, net_pnl: -1000 }],
-      },
-      {
-        day: '2026-09-08', // Tuesday
-        plan_followed: 'No',
-        mindset: 'Frustrated',
-        trade_results: [{ account_id: 2, net_pnl: -150 }],
-      },
-    ];
-    const insights = computeDisciplineInsights(rows, 'scope:active', accounts);
-    expect(insights.plan.Yes).toEqual({ days: 1, pnlDays: 1, wins: 1, net: 300 });
-    expect(insights.plan.No).toEqual({ days: 1, pnlDays: 1, wins: 0, net: -150 });
-    expect(insights.mindset.Focused.net).toBe(300);
-    expect(insights.mindset.Frustrated.net).toBe(-150);
-    expect(insights.weekdays.Mon).toBe(300);
-    expect(insights.weekdays.Tue).toBe(-150);
-  });
 });

@@ -1,4 +1,5 @@
 import {test, expect} from '@playwright/test';
+import {replayBucketOpen} from '../src/replayHistoryCalendar.js';
 
 test('magnet drawing keeps anchors across intervals and templates change only appearance', async ({page}, testInfo) => {
   const logs = [];
@@ -22,7 +23,7 @@ test('magnet drawing keeps anchors across intervals and templates change only ap
     return logs.slice(previous).find(event => event.phase === 'after').drawings;
   }
 
-  await switchInterval('1D', '1D');
+  await switchInterval('1h', '60');
   const magnet = page.getByRole('button',{name:'Magnet snap — more',exact:true});
   await page.getByRole('button',{name:'Magnet snap',exact:true}).hover();
   await magnet.press('Enter');
@@ -38,6 +39,9 @@ test('magnet drawing keeps anchors across intervals and templates change only ap
   expect(original).toHaveLength(1);
   expect(original[0]).toHaveLength(2);
   expect(original[0].every(anchor => Number.isInteger(anchor.time))).toBe(true);
+  const projectedAnchor = fourHours[0].anchors[0];
+  expect(projectedAnchor.x).toBeCloseTo(logs.at(-1).recent.find(bar => bar.time === projectedAnchor.barOpen).x);
+  expect(projectedAnchor.legacyX).not.toBe(projectedAnchor.x);
   expect(anchorValues(await switchInterval('1h','60'))).toEqual(original);
   expect(anchorValues(await switchInterval('15m','15'))).toEqual(original);
   const daily = await switchInterval('1D','1D');
@@ -58,9 +62,9 @@ test('magnet drawing keeps anchors across intervals and templates change only ap
   const changed = await switchInterval('1D','1D');
   expect(anchorValues(changed)).not.toEqual(original);
   const dailyProjection = changed[0].anchors[0];
-  expect(dailyProjection.barOpen).toBe(original[0][0].time);
+  expect(dailyProjection.barOpen).toBe(replayBucketOpen(dailyProjection.time, '1D'));
   expect(dailyProjection.time).toBeGreaterThan(dailyProjection.barOpen);
-  expect(dailyProjection.legacyX).not.toBe(dailyProjection.x);
+  expect(dailyProjection.x).toBeCloseTo(logs.at(-1).recent.find(bar => bar.time === dailyProjection.barOpen).x);
   if (process.env.PRIMUS_DRAWING_TRACE === '1') {
     console.log('DAILY_ANCHOR_TRACE', JSON.stringify({original:original[0][0], afterHourlyEdit:dailyProjection}));
   }

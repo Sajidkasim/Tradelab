@@ -26,10 +26,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from core import edge
+from core import edge, metrics
 from core.models import Account, Source
 from core.registry import COACH_PROVIDERS, load_extensions
-from .schemas import ArchivedChoice, CustomFieldId, CustomTradeField, JournalAccount, JournalAccountPresets
+from .schemas import ArchivedChoice, CustomFieldId, CustomTradeField, JournalAccount, JournalAccountPresets, LabRiskReview
 from services import trade_labels, fixed_rr, strategy_catalog, research, review as trade_review, tag_cleanup
 from .config import Settings, from_env
 from .image_storage import ImageStorage, StorageUnavailable
@@ -403,6 +403,21 @@ def create_app(config: Settings | None = None):
         page = min(page, max(0, (total - 1) // size))
         return {"items": trade_rows(frame.iloc[page * size:(page + 1) * size]),
                 "total": total, "page": page, "pending_count": pending_count}
+
+    @app.post('/api/trades/risk-review')
+    def lab_risk_review(payload: LabRiskReview, member=Depends(workspace)):
+        filters = payload.filters.model_copy(update={'combined': False, 'chart_first': False, 'detail': False})
+        _, matched, _, _ = app.state.workspaces.select(member['key'], filters)
+        closed = metrics.closed(matched)
+        frame = closed
+        if not closed.empty:
+            missing = closed['r_multiple'].isna() | closed['r_multiple'].isin([float('inf'), float('-inf')])
+            frame = closed.loc[missing].sort_values(['entry_time', 'id'], ascending=False)
+        total = len(frame)
+        page = min(payload.page, max(0, (total - 1) // payload.size))
+        offset = page * payload.size
+        return {'items': trade_rows(frame.iloc[offset:offset + payload.size]),
+                'total': total, 'page': page, 'pending_count': total}
 
     @app.get("/api/trades/{trade_id}")
     def trade_detail(trade_id: int, request: Request, member=Depends(workspace)):

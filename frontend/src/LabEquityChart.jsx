@@ -111,7 +111,7 @@ function EquityEmpty({ busy, scope, needsRisk, onTrades, onReplay, onImport }) {
 }
 
 export default function LabEquityChart({
-  samples = noSamples, scope, mode, palette, clockName, busy, onTrades, onReplay, onImport,
+  samples = noSamples, scope, mode, palette, clockName, busy, onTrades, onReplay, onImport, action,
 }) {
   const compare = scope === "All";
   const scopedSample = samples.find(({ sample }) => sample === scope);
@@ -122,9 +122,12 @@ export default function LabEquityChart({
   return (
     <section className="card sl-equity-card" aria-label="Equity curve">
       <header className="sl-equity-heading" data-tour="results">
-        <h2>Equity curve</h2>
-        <p>{compare ? "Trades with recorded risk, ordered by close." : `Cumulative P&L · ${clockName} time`}</p>
+        <div>
+          <h2>Equity curve</h2>
+          <p>{compare ? "Trades with recorded risk, ordered by close." : `Cumulative P&L · ${clockName} time`}</p>
+        </div>
         {busy && hasPoints && <span className="sl-equity-update" role="status">Updating…</span>}
+        {action}
       </header>
       {!hasPoints ? (
         <EquityEmpty

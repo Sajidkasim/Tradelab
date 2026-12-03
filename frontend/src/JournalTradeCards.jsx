@@ -219,7 +219,7 @@ export default function JournalTradeCards({
       {activeTrade && <span className="pj-trade-toolbar-status" role="status">
         Trade {activeTradeIndex + 1}{saving ? ' · Saving…' : dirty ? ' · Unsaved changes' : alreadySaved ? ' · Saved' : ''}
       </span>}
-      <button className={`pt-btn${activeTrade ? '' : ' pt-btn-dark'}`} type="button" disabled={busy || saving || entry.trades.length >= 30} onClick={onAdd}>
+      <button className={`pt-btn pj-trade-add${activeTrade ? '' : ' pt-btn-dark'}`} type="button" disabled={busy || saving || entry.trades.length >= 30} onClick={onAdd}>
         <Plus size={17} aria-hidden="true"/> Add trade
       </button>
       {activeTrade && <button type="button" className="pt-btn pt-btn-dark" disabled={busy || saving} onClick={onSave}>

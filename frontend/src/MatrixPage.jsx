@@ -10,7 +10,7 @@ import { PrimusLightSeam } from './components/PrimusAtmosphere';
 import TradingViewWidget from './TradingViewWidget';
 import { api } from './api';
 import { getCached, getCachedSession, setCached } from './routeCache';
-import { matrixFreshness } from './matrixFreshness';
+import { matrixFreshness, calendarFreshness, calendarCountdown, parseCalendarTime } from './matrixFreshness';
 import { useBullpen } from './hooks/usePresence';
 import MatrixLoading from './MatrixLoading';
 import SlidingSelection from './SlidingSelection';
@@ -28,6 +28,7 @@ const TOP_TICKERS = [
 
 const DEMO_SNAPSHOT = {
   asOf: new Date().toISOString(),
+  calendarAsOf: new Date().toISOString(),
   tickers: [
     { id: 'nq', value: '24,186.25', change: '+0.62%', direction: 'up', spark: [23600, 23740, 23810, 23790, 23940, 24020, 24186] },
     { id: 'es', value: '6,042.50', change: '+0.41%', direction: 'up', spark: [5950, 5975, 5982, 5995, 6012, 6024, 6042] },
@@ -251,27 +252,6 @@ function Change({ reading }) {
   );
 }
 
-function parseCalMs(raw) {
-  if (!raw) return NaN;
-  const s = String(raw);
-  const normalized = s.length === 16 && s.includes(' ') ? s.replace(' ', 'T') + ':00Z' : s;
-  return Date.parse(normalized);
-}
-
-function formatCalCountdown(ms) {
-  if (!Number.isFinite(ms)) return '';
-  const diffMin = Math.round((ms - Date.now()) / 60000);
-  if (diffMin < -30) return 'Released';
-  if (diffMin <= 0) return 'LIVE';
-  if (diffMin < 60) return `in ${diffMin}m`;
-  if (diffMin < 1440) {
-    const h = Math.floor(diffMin / 60);
-    const m = diffMin % 60;
-    return m ? `in ${h}h ${m}m` : `in ${h}h`;
-  }
-  return `in ${Math.ceil(diffMin / 1440)}d`;
-}
-
 const MATRIX_TOUR_STEPS = [
   {
     target: '[data-matrix-tour="decision"]',
@@ -332,6 +312,13 @@ export default function MatrixPage({ theme }) {
   const [snapshot, setSnapshot] = useState(cachedSnap);
   const [status, setStatus] = useState(() => (cachedSnap ? 'cached' : 'loading'));
   const [attempt, setAttempt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const update = () => setNow(Date.now());
+    const timer = setInterval(update, 15000);
+    document.addEventListener('visibilitychange', update);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', update); };
+  }, []);
   const [isOwner, setIsOwner] = useState(() => Boolean(cachedSess?.owner));
   const [authenticated, setAuthenticated] = useState(() => Boolean(cachedSess?.authenticated));
   const [refreshingLive, setRefreshingLive] = useState(false);
@@ -390,7 +377,7 @@ export default function MatrixPage({ theme }) {
         setCached('/matrix/snapshot', res);
         setSnapshot(res.snapshot);
         setStatus('cached');
-        setRefreshNote('Snapshot refreshed live.');
+        setRefreshNote(calendarFreshness(res.snapshot).stale ? 'Market snapshot updated. Calendar coverage needs checking.' : 'Snapshot refreshed live.');
       }
     } catch (err) {
       setRefreshNote(snapshot ? 'Refresh failed. Showing the last snapshot.' : (err?.message || 'Refresh failed.'));
@@ -403,7 +390,8 @@ export default function MatrixPage({ theme }) {
   const data = demo ? DEMO_SNAPSHOT : snapshot;
   const unavailable = status === 'unavailable' || (!data && status !== 'loading');
   const asOf = data?.asOf ? new Date(data.asOf) : null;
-  const freshness = matrixFreshness(data);
+  const freshness = matrixFreshness(data, now);
+  const calendarHealth = calendarFreshness(data, now);
 
   const assets = useMemo(() => (Array.isArray(data?.assets) ? data.assets : []), [data?.assets]);
   const selectedAsset = useMemo(
@@ -415,12 +403,15 @@ export default function MatrixPage({ theme }) {
   const seasonality = data?.seasonality || null;
   const mag7 = data?.mag7 || null;
   const sizingKey = data?.intraday?.sizing;
-  const sizingStyle = SIZING_META[sizingKey] || { label: 'UNAVAILABLE', tone: '' };
+  const checkCalendar = calendarHealth.stale && (sizingKey === 'standard' || sizingKey === 'check_calendar');
+  const sizingStyle = checkCalendar ? {label: 'CHECK CALENDAR', tone: 'is-warn'}
+    : SIZING_META[sizingKey] || { label: 'UNAVAILABLE', tone: '' };
+  const sizingReasons = checkCalendar ? ['Economic calendar coverage needs checking.'] : data?.intraday?.reasons;
 
   const allCalendarRows = useMemo(() => {
     const raw = Array.isArray(data?.calendar) ? data.calendar : [];
     return raw.map((ev, idx) => {
-      const ms = parseCalMs(ev.date || ev.scheduled_at);
+      const ms = parseCalendarTime(ev.date || ev.scheduled_at);
       const dayNy = Number.isFinite(ms)
         ? new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
         : String(ev.date || '').slice(0, 10);
@@ -430,23 +421,22 @@ export default function MatrixPage({ theme }) {
         title: ev.event || ev.name || 'US Release',
         ms,
         dayNy,
-        countdown: formatCalCountdown(ms),
       };
     }).sort((a, b) => (a.ms || 0) - (b.ms || 0));
   }, [data?.calendar]);
 
   const calendarRows = useMemo(() => {
-    const todayNy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-    const now = Date.now();
+    const todayNy = new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     if (calFilter === 'today') return allCalendarRows.filter((ev) => ev.dayNy === todayNy);
     if (calFilter === 'week') return allCalendarRows.filter((ev) => !Number.isFinite(ev.ms) || (ev.ms >= now - 12 * 3600_000 && ev.ms <= now + 7 * 86400_000));
     return allCalendarRows;
-  }, [allCalendarRows, calFilter]);
+  }, [allCalendarRows, calFilter, now]);
 
   const nextCatalyst = useMemo(
-    () => allCalendarRows.find((e) => !Number.isFinite(e.ms) || e.ms >= Date.now() - 30 * 60000) || null,
-    [allCalendarRows],
+    () => allCalendarRows.find((e) => Number.isFinite(e.ms) && e.ms >= now - 30 * 60000) || null,
+    [allCalendarRows, now],
   );
+  const catalystCountdown = calendarCountdown(nextCatalyst?.ms, now);
 
   const buildBriefText = () => {
     const vixT = (data?.tickers || []).find((t) => t.id === 'vix');
@@ -456,7 +446,7 @@ export default function MatrixPage({ theme }) {
       `Sizing: ${sizingStyle.label}`,
       data?.intraday?.impliedMove?.label ? `Implied: ${data.intraday.impliedMove.label}` : vixT ? `VIX ${vixT.value}` : '',
       mag7?.total ? `Mag7 ${mag7.greenCount}/${mag7.total} Green` : '',
-      nextCatalyst ? `Next: ${nextCatalyst.title} (${nextCatalyst.countdown || nextCatalyst.dayNy})` : 'No immediate red-folder',
+      calendarHealth.stale ? calendarHealth.label : nextCatalyst ? `Next: ${nextCatalyst.title} (${catalystCountdown})` : 'No immediate red-folder',
     ].filter(Boolean);
     return parts.join(' · ').slice(0, 395);
   };
@@ -496,7 +486,10 @@ export default function MatrixPage({ theme }) {
       const prevPlan = (existing?.plan || '').trim();
       const line = `[Matrix] ${brief}`;
       const nextPlan = prevPlan.includes(line) ? prevPlan : (prevPlan ? `${prevPlan}\n\n${line}` : line);
-      await api(`/journal/${today}`, { method: 'PUT', body: { plan: nextPlan.slice(0, 12000) } });
+      await api(`/journal/${today}`, { method: 'PUT', body: {
+        plan: nextPlan.slice(0, 12000), expected_versions: {plan: existing.field_versions.plan},
+        previously_saved: Boolean(existing.updated_at),
+      } });
       setJournalState('saved');
       setTimeout(() => setJournalState(''), 4000);
     } catch {
@@ -650,11 +643,11 @@ export default function MatrixPage({ theme }) {
               <div className="mx-decision-cell">
                 <span className="mx-decision-label">Next Catalyst</span>
                 <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5 tw:text-xs">
-                  {nextCatalyst ? (
+                  {calendarHealth.stale ? <span className="mx-warn">{calendarHealth.label}</span> : nextCatalyst ? (
                     <>
                       {nextCatalyst.tier1 && <span className="mx-badge is-neg tw:px-1.5 tw:py-0 tw:text-[10px]">RED</span>}
                       <strong className="tw:truncate mx-ink">{nextCatalyst.title}</strong>
-                      {nextCatalyst.countdown && <span className={`mx-badge ${number} tw:text-[10px]`}>{nextCatalyst.countdown}</span>}
+                      {catalystCountdown && <span className={`mx-badge ${number} tw:text-[10px]`}>{catalystCountdown}</span>}
                     </>
                   ) : (
                     <span className="mx-muted">No immediate high-impact US release</span>
@@ -868,7 +861,7 @@ export default function MatrixPage({ theme }) {
                       <div className="mx-subcard tw:p-3">
                         <span className="tw:text-[11px] tw:uppercase tw:tracking-wider mx-muted">Active Sizing Rules</span>
                         <ul className="tw:mt-1.5 tw:list-none tw:space-y-1 tw:p-0 tw:text-xs mx-ink-2">
-                          {(data?.intraday?.reasons || ['No sizing reasons computed yet.']).map((reason, idx) => (
+                          {(sizingReasons || ['No sizing reasons computed yet.']).map((reason, idx) => (
                             <li key={idx} className="tw:flex tw:items-start tw:gap-1.5">
                               <AlertTriangle size={12} className="tw:mt-0.5 tw:shrink-0 mx-warn" />
                               <span>{reason}</span>
@@ -1174,9 +1167,17 @@ export default function MatrixPage({ theme }) {
                 </SlidingSelection>
               </div>
 
+              <div className="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-2" aria-label="Calendar freshness">
+                <span className={`mx-badge ${calendarHealth.stale ? 'is-warn' : ''}`}>{calendarHealth.label}</span>
+                {calendarHealth.stamp !== null && <time className="mx-muted" dateTime={new Date(calendarHealth.stamp).toISOString()}>
+                  Updated {dateFormat.format(new Date(calendarHealth.stamp))} ET
+                </time>}
+              </div>
               {calendarRows.length > 0 ? (
                 <ul className="tw:mt-2 tw:list-none tw:p-0">
-                  {calendarRows.map((event) => (
+                  {calendarRows.map((event) => {
+                    const countdown = calendarHealth.stale ? '' : calendarCountdown(event.ms, now);
+                    return (
                     <li key={event.id} className="tw:grid tw:items-center tw:gap-2 tw:border-b mx-divider tw:py-2.5 last:tw:border-b-0 tw:sm:grid-cols-12">
                       <div className="tw:flex tw:items-center tw:gap-2 tw:sm:col-span-5">
                         {event.tier1 && <span className="mx-badge is-neg tw:px-1.5 tw:py-0 tw:text-[10px]">RED</span>}
@@ -1184,9 +1185,9 @@ export default function MatrixPage({ theme }) {
                       </div>
                       <div className={`tw:sm:col-span-3 ${number} mx-muted`}>
                         {Number.isFinite(event.ms) ? `${dateFormat.format(new Date(event.ms))} ET` : event.date}
-                        {event.countdown && (
-                          <span className={`tw:ml-2 mx-badge ${event.countdown === 'LIVE' ? 'is-neg' : ''} tw:text-[10px]`}>
-                            {event.countdown}
+                        {countdown && (
+                          <span className={`tw:ml-2 mx-badge ${countdown === 'LIVE' ? 'is-neg' : ''} tw:text-[10px]`}>
+                            {countdown}
                           </span>
                         )}
                       </div>
@@ -1206,11 +1207,13 @@ export default function MatrixPage({ theme }) {
                         )}
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="tw:py-4 mx-muted">
-                  {calFilter === 'today' ? 'No high-impact US releases scheduled for today.' : 'No high-impact US releases in this window.'}
+                  {calendarHealth.stale ? 'Upcoming releases are unverified. Check an official schedule below.'
+                    : calFilter === 'today' ? 'No high-impact US releases scheduled for today.' : 'No high-impact US releases in this window.'}
                 </p>
               )}
 

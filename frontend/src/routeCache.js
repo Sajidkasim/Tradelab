@@ -118,7 +118,6 @@ export function prefetchRoute(href, apiFn) {
   } else if (path === '/journal' || path.startsWith('/journal/')) {
     loadChunk('journal', () => import('./JournalPage'));
     if (signedIn && apiFn) {
-      warmApi(apiFn, '/journal');
       warmApi(apiFn, '/metadata');
       warmApi(apiFn, '/journal-accounts');
     }

@@ -90,6 +90,12 @@ class Filters(StrictModel):
     detail: bool = False
 
 
+class LabRiskReview(StrictModel):
+    filters: Filters
+    page: int = Field(default=0, ge=0)
+    size: int = Field(default=8, ge=1, le=100)
+
+
 class Review(StrictModel):
     custom_fields: CustomSelections | None = None
     strategy: str = Field(max_length=120)
@@ -257,6 +263,8 @@ class JournalTradeLink(StrictModel):
 
 
 class DailyEntry(StrictModel):
+    expected_versions: dict[str, Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]] | None = Field(default=None, max_length=8)
+    previously_saved: bool = False
     no_trade_plan: bool = False
     plan_followed: Literal['Yes', 'Partly', 'No'] | None = None
     traded_today: Literal['Yes', 'No'] | None = None

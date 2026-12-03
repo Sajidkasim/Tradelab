@@ -55,7 +55,7 @@ MAG7_SYMBOLS = (
     ("SMH", "Semis ETF"),
 )
 
-TIER1_NEWS = re.compile(r"\b(?:CPI|FOMC|NFP|Non-?Farm|Payroll|PCE|Powell|Rate Decision|Interest Rate)\b", re.IGNORECASE)
+TIER1_NEWS = re.compile(r"\b(?:CPI|FOMC|NFP|Non-?Farm|Payrolls?|(?:US )?Jobs Report|Employment Situation|PCE|Powell|Rate Decision|Interest Rate)\b", re.IGNORECASE)
 MARKET_MOVER_NEWS = re.compile(
     r"\b(?:CPI|PPI|FOMC|NFP|Non-?Farm|Payroll|Jobs|JOLTS|GDP|PCE|Retail Sales|Unemployment|Initial Claims|Jobless|Fed|Powell|ISM|PMI|Consumer Confidence|Consumer Sentiment|Durable Goods|Rate Decision|Minutes)\b",
     re.IGNORECASE,
@@ -782,47 +782,54 @@ def _tag_calendar_event(row):
     }
 
 
-def economic_calendar():
-    """Fetch upcoming US high-impact releases (FMP primary, official BLS/BEA/Fed fallback)."""
+def _calendar_time(value):
+    try:
+        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+
+
+def economic_calendar(today=None):
+    """Return dated economic releases and coverage for the next two weeks."""
+    today = today or datetime.now(NY).date()
+    first, last = today - timedelta(days=1), today + timedelta(days=14)
+
+    def in_window(row):
+        at = _calendar_time(row.get('date') or row.get('scheduled_at'))
+        return at is not None and first <= at.astimezone(NY).date() <= last
+
+    def ordered(rows):
+        return sorted(rows, key=lambda row: _calendar_time(row['date']))[:40]
+
     fmp_key = os.environ.get("MATRIX_FMP_API_KEY", "").strip()
     if fmp_key:
-        today = datetime.now(timezone.utc).date()
-        response = requests.get("https://financialmodelingprep.com/stable/economic-calendar", params={
-            "country": "US", "from": (today - timedelta(days=1)).isoformat(),
-            "to": (today + timedelta(days=14)).isoformat(), "apikey": fmp_key,
-        }, timeout=12)
-        if response.ok:
-            rows = response.json()
-            if isinstance(rows, list):
-                filtered = [
-                    _tag_calendar_event({**row, "source": "FMP"})
-                    for row in sorted(rows, key=lambda r: r.get("date") or "")
-                    if row.get("country") == "US"
-                    and (row.get("impact", "").lower() == "high" or MARKET_MOVER_NEWS.search(str(row.get("event", ""))))
-                    and row.get("date") and row.get("event")
-                ]
-                if filtered:
-                    return filtered[:40]
-        elif not os.getenv("MATRIX_ALLOW_OFFICIAL_FALLBACK", "1") == "1":
-            raise SystemExit(f"FMP calendar returned HTTP {response.status_code}")
+        try:
+            response = requests.get("https://financialmodelingprep.com/stable/economic-calendar", params={
+                "country": "US", "from": first.isoformat(), "to": (last + timedelta(days=1)).isoformat(), "apikey": fmp_key,
+            }, timeout=12)
+            rows = response.json() if response.ok else None
+        except (requests.RequestException, ValueError):
+            rows = None
+        if isinstance(rows, list):
+            filtered = [_tag_calendar_event({**row, 'source': 'FMP'}) for row in rows
+                        if isinstance(row, dict) and row.get('country') == 'US' and row.get('event') and in_window(row)
+                        and (str(row.get('impact', '')).lower() == 'high' or MARKET_MOVER_NEWS.search(str(row['event'])))]
+            if filtered:
+                return ordered(filtered), 'current'
+        if os.getenv('MATRIX_ALLOW_OFFICIAL_FALLBACK', '1') != '1':
+            return None, 'unavailable'
 
-    # Free official BLS + BEA + Federal Reserve schedule fallback
-    try:
-        from webapp.economic_calendar import monthly_schedule
-        today_ny = datetime.now(NY).date()
-        schedule = monthly_schedule(today_ny)
-        events = [
-            _tag_calendar_event({
-                "date": ev.get("scheduled_at", ""),
-                "event": ev.get("name", ""),
-                "source": ev.get("source", "Official"),
-            })
-            for ev in schedule.get("events", [])
-            if MARKET_MOVER_NEWS.search(str(ev.get("name", "")))
-        ]
-        return events[:40]
-    except Exception:
-        return []
+    from webapp.economic_calendar import monthly_schedule
+    months = {first.replace(day=1), today.replace(day=1), last.replace(day=1)}
+    schedules = [monthly_schedule(month) for month in sorted(months)]
+    sources = [source['available'] for schedule in schedules for source in schedule['sources']]
+    if not any(sources):
+        return None, 'unavailable'
+    events = [_tag_calendar_event({'date': ev['scheduled_at'], 'event': ev['name'], 'source': ev['source']})
+              for schedule in schedules for ev in schedule['events']
+              if in_window(ev) and MARKET_MOVER_NEWS.search(ev['name'])]
+    return ordered(events), 'current' if all(sources) else 'partial'
 
 
 def _bias_label(score):
@@ -1109,18 +1116,21 @@ def recompute_scores(snapshot):
         swing["bias"] = nq_asset["bias"]
 
     # Dynamic Intraday NQ/MNQ Session Playbook & Sizing Gate
-    today_ny = datetime.now(NY).date().isoformat()
-    today_events = [
-        ev for ev in (snapshot.get("calendar") or [])
-        if str(ev.get("date", "")).startswith(today_ny) and MARKET_MOVER_NEWS.search(str(ev.get("event", "")))
-    ]
-    has_tier1_today = any(TIER1_NEWS.search(str(ev.get("event", ""))) for ev in today_events)
+    now = datetime.now(timezone.utc)
+    today_ny = now.astimezone(NY).date()
+    today_events = [ev for ev in (snapshot.get('calendar') or [])
+                    if (at := _calendar_time(ev.get('date'))) and at.astimezone(NY).date() == today_ny
+                    and MARKET_MOVER_NEWS.search(str(ev.get('event', '')))]
+    tier1_today = [ev for ev in today_events if ev.get('tier1') or TIER1_NEWS.search(str(ev.get('event', '')))]
+    calendar_stamp = _calendar_time(snapshot.get('calendarAsOf'))
+    verified = (snapshot.get('calendarStatus', 'current') == 'current' and calendar_stamp is not None
+                and -timedelta(minutes=5) <= now - calendar_stamp <= timedelta(hours=36))
 
     reasons = []
     sizing = "standard"
-    if has_tier1_today:
+    if tier1_today:
         sizing = "paused"
-        names = ", ".join(ev.get("event", "") for ev in today_events if TIER1_NEWS.search(str(ev.get("event", ""))))[:80]
+        names = ", ".join(ev.get("event", "") for ev in tier1_today)[:80]
         reasons.append(f"Tier-1 US catalyst today ({names}) — avoid entries around release window")
     elif today_events:
         sizing = "micro"
@@ -1149,6 +1159,10 @@ def recompute_scores(snapshot):
             sizing = "micro"
         reasons.append(f"10Y Yield 5-day shock ({dgs10['delta5dBp']:+d} bp)")
 
+    if not verified:
+        if sizing == 'standard':
+            sizing = 'check_calendar'
+        reasons.append('Economic calendar coverage needs checking.')
     if not reasons:
         reasons.append("Clean macro & volatility tape — standard NQ/MNQ execution rules apply")
 
@@ -1329,6 +1343,7 @@ def refresh_treasury(snapshot):
 def refresh_snapshot(snapshot, source="all"):
     """Run one or all refresh stages against a snapshot dict and recompute all scores."""
     changed = False
+    coverage_changed = False
     if source in ("all", "fred"):
         changed = refresh_fred(snapshot) or changed
     if source in ("all", "cot"):
@@ -1336,17 +1351,23 @@ def refresh_snapshot(snapshot, source="all"):
     if source in ("all", "markets"):
         changed = refresh_markets(snapshot) or changed
     if source in ("all", "calendar"):
-        cal = economic_calendar()
-        if cal:
-            snapshot["calendar"] = cal
+        cal, status = economic_calendar()
+        coverage_changed = snapshot.get('calendarStatus') != status
+        snapshot['calendarStatus'] = status
+        if cal is not None:
+            treasury = [ev for ev in snapshot.get('calendar', []) if ev.get('source') == 'US Treasury']
+            snapshot['calendar'] = cal + treasury
             snapshot["calendarAsOf"] = datetime.now(timezone.utc).isoformat()
             changed = True
+        if status != 'current':
+            print(f'::warning title=Matrix calendar::Economic calendar coverage is {status}.')
     if source in ("all", "treasury", "fred"):
         changed = refresh_treasury(snapshot) or changed
-    if changed:
+    if changed or coverage_changed:
         recompute_scores(snapshot)
+    if changed:
         snapshot["asOf"] = datetime.now(timezone.utc).isoformat()
-    return changed
+    return changed or coverage_changed
 
 
 def main():

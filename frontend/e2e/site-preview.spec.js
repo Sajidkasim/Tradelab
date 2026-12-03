@@ -1,6 +1,29 @@
 import { test, expect } from '@playwright/test';
 const origin='http://127.0.0.1:8119';
 
+test('Matrix calendar counts down without reloading and labels lost coverage', async ({page}) => {
+  const now = new Date('2026-12-02T14:27:00Z');
+  let coverage = 'current';
+  await page.clock.install({time: now});
+  await page.route('**/api/matrix/snapshot', route => route.fulfill({json: {snapshot: {
+    asOf: now.toISOString(), calendarAsOf: now.toISOString(), calendarStatus: coverage,
+    assets: [], tickers: [], intraday: {sizing: 'standard'},
+    calendar: [{event: 'US jobs report', date: '2026-12-02T14:30:00Z', tier1: true}],
+  }}}));
+
+  await page.goto(origin + '/matrix?tab=calendar');
+  const row = page.getByRole('listitem').filter({hasText: 'US jobs report'});
+  await expect(row.getByText('in 3m', {exact: true})).toBeVisible();
+  await page.clock.fastForward(190_000);
+  await expect(row.getByText('LIVE', {exact: true})).toBeVisible();
+
+  coverage = 'partial';
+  await page.reload();
+  await expect(page.getByLabel('Calendar freshness')).toContainText('Partial calendar coverage');
+  await expect(page.getByText('CHECK CALENDAR', {exact: true})).toBeVisible();
+  await expect(row.getByText('LIVE', {exact: true})).toHaveCount(0);
+});
+
 test('Lab matches the Primus shell and keeps filters, settings and its phone guide usable',async({page},info)=>{
   await page.goto(origin);
   const brand=await page.getByRole('link',{name:'PrimusTrader home',exact:true}).boundingBox();

@@ -31,3 +31,8 @@ export function latestLayoutWriter(write){
  const drain=async()=>{while(pending!==null){const value=pending;pending=null;await write(value)}};
  return value=>{pending=value;if(!running)running=drain().finally(()=>{running=null});return running};
 }
+
+export function drawingSignature(documents = {}) {
+ return JSON.stringify(Object.keys(documents).sort().filter(key => documents[key]?.drawings?.length)
+  .map(key => [key, documents[key].drawings]));
+}

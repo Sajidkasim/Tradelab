@@ -73,7 +73,13 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
 
   function apply(event){
     event.preventDefault();
-    const anchors=editor.points.map(({time,price})=>({time:Date.parse(time+'Z'),price:price.trim() ? Number(price) : NaN}));
+    const anchors=editor.points.map(({time,price}, index)=>{
+      const original = editor.anchors[index];
+      return {
+        time: time === utcInput(original.time) ? original.time : Date.parse(time + 'Z'),
+        price: price.trim() ? Number(price) : NaN,
+      };
+    });
     if(anchors.some(point=>!Number.isFinite(point.time)||!Number.isFinite(point.price))){
       setError('Enter a valid UTC time and price for each point.');
       setTab('Coordinates');

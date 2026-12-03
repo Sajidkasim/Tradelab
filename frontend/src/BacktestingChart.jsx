@@ -11,7 +11,7 @@ import {indicatorVisible,intervalChoices,visibilityController} from './replayPre
 import SessionRanges,{SessionRangeSettings} from './SessionRanges';
 import {sessionOptions} from './replaySessionRanges';
 import {recordTiming} from './replayTiming';
-import {installDrawingPerformance,latestLayoutWriter} from './replayDrawingPerformance';
+import {drawingSignature,installDrawingPerformance,latestLayoutWriter} from './replayDrawingPerformance';
 import {ReplayHistoryFeed} from './ReplayHistoryFeed';
 import {streamReplayBars} from './replayChartStream';
 import {startReplayClock,nextReplayCursor, REPLAY_ZONES, clockParts, replayZone, replayClockLabel} from './replayClock';
@@ -35,7 +35,7 @@ const chartTheme = mode => ({
 const drawingTools = ['trendline', 'hline', 'hray', 'box', 'fibretracement', 'text', 'position'];
 const popular = ['sma', 'ema', 'vwap', 'rsi', 'macd', 'bb', 'atr'];
 
-export default function BacktestingChart({tradingPane,closeTicket,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
+export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
   const drawingGeometry=useRef(null);
   const [drawingEditor,setDrawingEditor]=useState(null);
   const [drawingMenu,setDrawingMenu]=useState(null);
@@ -76,11 +76,22 @@ export default function BacktestingChart({tradingPane,closeTicket,onOpenClose,ne
   const [busy, setBusy] = useState(true), [error, setError] = useState('');
   const [picker, setPicker] = useState(false), [search, setSearch] = useState('');
   const [catalog, setCatalog] = useState([]), [studies, setStudies] = useState([]);
-  const host = useRef(null), chartRef = useRef(null), drawings = useRef(layout.drawings||{});
+  const host = useRef(null), chartRef = useRef(null), drawings = useRef({...layout.drawings});
+  const savedDrawings = useRef(null);
+  if (!savedDrawings.current) savedDrawings.current = {signature: drawingSignature(layout.drawings), revision: layout.drawingRevision};
   const feed=useRef(null),lastLayout=useRef(''),layoutQueue=useRef(Promise.resolve());
   const selectedRef=useRef(selected);selectedRef.current=selected;
   const layoutDirty=useRef(false),gesture=useRef(false),layoutTimer=useRef(null),saveCurrent=useRef(null),layoutWriter=useRef(null);
-  if(!layoutWriter.current)layoutWriter.current=latestLayoutWriter(value=>api(`/backtesting/sessions/${session.id}/layout?pane=${paneId}&defaults=${selectedRef.current}`,{method:'PUT',body:{layout:value}}));
+  if (!layoutWriter.current) layoutWriter.current = latestLayoutWriter(async value => {
+    const {drawings, ...settings} = value;
+    const signature = drawingSignature(drawings);
+    const keepDrawings = signature === savedDrawings.current.signature;
+    const result = await api(`/backtesting/sessions/${session.id}/layout?pane=${paneId}&defaults=${selectedRef.current}`, {method: 'PUT', body: {
+      layout: keepDrawings ? settings : value, keep_drawings: keepDrawings,
+      drawing_revision: savedDrawings.current.revision,
+    }});
+    if (!keepDrawings) savedDrawings.current = {signature, revision: result.drawing_revision};
+  });
   function dirtyLayout(){layoutDirty.current=true;clearTimeout(layoutTimer.current);layoutTimer.current=setTimeout(()=>{if(!gesture.current)saveCurrent.current?.(false).catch(()=>{})},1000)}
   const [watermark,setWatermark]=useState(()=>layout.watermark!==false);
   const watermarkValue=useRef(watermark);watermarkValue.current=watermark;
@@ -294,7 +305,7 @@ export default function BacktestingChart({tradingPane,closeTicket,onOpenClose,ne
     const encoded=JSON.stringify(value);recordTiming('drawings:layout-snapshot',started);if(encoded===lastLayout.current)return layoutQueue.current;
     lastLayout.current=encoded;
     onPaneChange(paneId,{visibleRange:chart.getVisibleRange?.(),drawings:value.drawings,priceScale:value.priceScale,viewport:value.viewport});
-    const task=layoutWriter.current(value).catch(e=>{layoutDirty.current=true;lastLayout.current='';setError(e.message);throw e});layoutQueue.current=task;return task;
+    const task=layoutWriter.current({...value, drawings: {...value.drawings}}).catch(e=>{layoutDirty.current=e.status!==409;lastLayout.current='';setError(e.message);throw e});layoutQueue.current=task;return task;
   }
   saveCurrent.current=saveLayout;
   useEffect(()=>{registerLayoutSave?.((...args)=>saveCurrent.current(...args));return()=>registerLayoutSave?.(null)},[ready,busy,symbol,timeframe,clockZone,twoCharts]);
@@ -449,7 +460,7 @@ export default function BacktestingChart({tradingPane,closeTicket,onOpenClose,ne
         {twoCharts ? (
           <button type="button" className={`bt-pane-tag${selected?' is-active':''}`} aria-pressed={selected} onClick={onSelect}>
             {symbol} · {timeframeName}
-            <small>{paneId===tradingPane?'Trade':'Comp'}</small>
+            <small title={paneId===tradingPane?'Trading chart':'Comparison chart'}>{paneId===tradingPane?'Trade':'Comp'}</small>
           </button>
         ) : (
           <span className="bt-ohlc-sym">{symbol} · {timeframeName}</span>
@@ -477,7 +488,7 @@ export default function BacktestingChart({tradingPane,closeTicket,onOpenClose,ne
       {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}
       {error && <div className="bt-error" role="alert"><span>{error}</span>{failedMarket.current&&<button onClick={()=>{failedMarket.current=null;setError('');setMarketVersion(n=>n+1)}}>Retry chart history</button>}<button aria-label="Dismiss chart message" onClick={() => setError('')}><X size={16}/></button></div>}
     </main>
-    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>{jumpToLatest.current=true;onCursor(at,true)}} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} saving={saving} saveError={saveError} comparison={symbol!==session.root}/>,controlsHost)}
+    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>{jumpToLatest.current=true;onCursor(at,true)}} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}
     <footer className="bt-clock-footer">
       <time dateTime={new Date(replayTime+60000).toISOString()} aria-label="Replay time">{clockParts(replayTime+60000,clockZone).day} · {replayClockLabel(replayTime+60000,clockZone)}</time>
       {symbol==='QQQ'&&<Select label="QQQ trading session" value={qqqHours} disabled={!ready||busy}

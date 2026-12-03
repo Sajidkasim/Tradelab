@@ -7,9 +7,10 @@ export function setCsrf(value) {
 }
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, detail) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -101,12 +102,13 @@ async function request(path, options) {
       clearAllCache();
       window.dispatchEvent(new Event("primus:logout"));
     }
+    const detail = data?.detail;
     throw new ApiError(
-      data?.detail || "That request could not be completed. Please retry.",
-      response.status,
+      (typeof detail === 'string' ? detail : detail?.message) || "That request could not be completed. Please retry.",
+      response.status, detail,
     );
   }
-  if (method !== "GET" && path.split("?")[0] !== "/results" && path.split("?")[0] !== "/activity") {
+  if (method !== "GET" && !['/results', '/activity', '/lab/monte-carlo', '/trades/risk-review'].includes(path.split('?')[0])) {
     invalidateForMutation(path);
   }
   if(data?.projection)data.projection={...data.projection,frames:replayFrames(data.projection.frames)};

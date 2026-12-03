@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowUpRight, BarChart3, BookOpen, CalendarDays, Check, Circle, ChevronLeft, ChevronRight,
-  Download, ListChecks, Maximize2, Mic, MicOff, NotebookPen, Save, Search, Trash2, Undo2, Wallet, X, Link2,
+  Download, ListChecks, Maximize2, Mic, MicOff, NotebookPen, Plus, Save, Search, Trash2, Undo2, Wallet, X, Link2,
 } from 'lucide-react';
 import {api, setCsrf} from './api';
 import {getCached, getCachedSession, setCached} from './routeCache';
@@ -24,23 +24,36 @@ import JournalReset from './JournalReset';
 import JournalRules from './JournalRules';
 import JournalAccounts from './JournalAccounts';
 import {createVoiceRecorder, formatVoiceDuration, voiceExtensionForMime} from './voiceCapture';
+import {blankEntry as blank, normalizeEntry as normalize, tradeNarrative as narrative, journalChanges, rebaseJournalDraft} from './journalDraft';
 import {
-  JournalEquity, filterAccountsByScope,
+  JournalEquity, useJournalEquity,
   recordedTotal, scopedAccountResults, tradeAccountIds, tradeMatchesFilter,
 } from './JournalReview';
 
 const ymd = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const dayDate = day => new Date(day + 'T12:00:00');
 const niceDay = day => dayDate(day).toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'});
-const blank = day => ({day, plan: '', notes: '', lesson: '', mindset: 'Not set', plan_followed: null, traded_today: null, images: [], trades: []});
-const normalize = row => ({...blank(row.day), ...row, trades: row.trades || []});
-const narrative = trade => Object.fromEntries(['id', 'symbol', 'direction', 'strategy', 'time', 'source', 'notes', 'outcome', 'confirmations', 'level', 'timeframe', 'entry_timeframe', 'planned_rr', 'risk_amount', 'net_pnl', 'setup_grade', 'account_id', 'account_ids', 'replay_id'].map(key => [key, trade[key]]));
 const currencyFmt = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 0});
 const sections = [
   {id: 'plan', label: 'Before the session', title: 'What’s the plan?', placeholder: 'My plan for this session…'},
   {id: 'notes', label: 'During the session', title: 'What happened?', placeholder: 'What I saw and how I responded…'},
   {id: 'lesson', label: 'After the session', title: 'How did the session go?', placeholder: 'Looking back at today’s session…'},
 ];
+
+const noFields = [];
+const conflictLabels = {plan: 'Before the session', notes: 'During the session', lesson: 'After the session',
+  mindset: 'Mindset', plan_followed: 'Plan followed', no_trade_plan: 'No-trade plan', traded_today: 'Traded today', trades: 'Trade cards'};
+
+function navigateTabs(event) {
+  const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+  const current = tabs.indexOf(event.target);
+  const index = {ArrowLeft: (current + tabs.length - 1) % tabs.length,
+    ArrowRight: (current + 1) % tabs.length, Home: 0, End: tabs.length - 1}[event.key];
+  if (current < 0 || index === undefined) return;
+  event.preventDefault();
+  tabs[index].focus();
+  tabs[index].click();
+}
 
 function JournalPrep({day}) {
   const [result, setResult] = useState(null);
@@ -212,14 +225,15 @@ export default function JournalPage({theme = 'light'}) {
   const today = ymd(new Date());
   const requested = new URLSearchParams(location.search).get('day');
   const initialDay = requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) && !Number.isNaN(dayDate(requested).getTime()) && ymd(dayDate(requested)) === requested ? requested : today;
-  const cachedRows = useMemo(() => {
-    const raw = getCached('/journal');
-    return Array.isArray(raw) ? raw.map(normalize) : null;
-  }, []);
-  const [identity, setIdentity] = useState(() => getCachedSession()), [meta, setMeta] = useState(() => getCached('/metadata')), [rows, setRows] = useState(() => cachedRows || []), [day, setDay] = useState(initialDay);
-  const [entry, setEntry] = useState(() => (cachedRows ? cachedRows.find(row => row.day === initialDay) || blank(initialDay) : blank(initialDay))), [section, setSection] = useState('plan'), [month, setMonth] = useState(initialDay.slice(0, 7));
-  const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [autoSaving, setAutoSaving] = useState(false);
+  const [identity, setIdentity] = useState(() => getCachedSession()), [meta, setMeta] = useState(() => getCached('/metadata')), [day, setDay] = useState(initialDay);
+  const [entry, setEntry] = useState(() => blank(initialDay)), [savedEntry, setSavedEntry] = useState(null);
+  const [section, setSection] = useState('plan'), [month, setMonth] = useState(initialDay.slice(0, 7));
+  const [busy, setBusy] = useState(false), [autoSaving, setAutoSaving] = useState(false);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [saveFailure, setSaveFailure] = useState(null);
+  const [entryLoadError, setEntryLoadError] = useState('');
+  const [monthData, setMonthData] = useState(null), [searchData, setSearchData] = useState(null);
+  const [summaryRevision, setSummaryRevision] = useState(0), [loadAttempt, setLoadAttempt] = useState(0);
   const [accounts, setAccounts] = useState(() => getCached('/journal-accounts'));
   const [presets, setPresets] = useState(() => {
     const raw = getCached('/journal-accounts/presets');
@@ -240,6 +254,14 @@ export default function JournalPage({theme = 'light'}) {
     const view = new URLSearchParams(location.search).get('view');
     return view === 'performance' || view === 'accounts' ? view : 'log';
   });
+  const fields = meta?.custom_trade_fields || noFields;
+  const loadedDay = savedEntry?.day;
+  const dirty = useMemo(() => loadedDay === day && Object.keys(journalChanges(savedEntry, entry, fields)).length > 0,
+    [savedEntry, loadedDay, day, entry, fields]);
+  const performanceRevision = `${journalRevision}:${summaryRevision}`;
+  const overview = useJournalEquity('active', null, performanceRevision, Boolean(identity?.authenticated && journalView === 'performance'));
+  const saveInFlight = useRef(false);
+  const focusOnLoad = useRef(false);
 
   function switchJournalView(nextView) {
     setJournalView(nextView);
@@ -247,7 +269,7 @@ export default function JournalPage({theme = 'light'}) {
       const url = new URL(location.href);
       if (nextView === 'performance' || nextView === 'accounts') url.searchParams.set('view', nextView);
       else url.searchParams.delete('view');
-      history.replaceState(null, '', url.pathname + url.search + url.hash);
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     } catch {}
   }
 
@@ -270,10 +292,7 @@ export default function JournalPage({theme = 'light'}) {
 
   async function boot() {
     try {
-      // Fire session, journal entries, metadata, accounts, and presets in parallel
-      // so cold loads complete in 1 round-trip instead of 3 sequential waterfalls.
       const sessionReq = api('/session');
-      const journalReq = api('/journal', {silent401: true}).catch(() => null);
       const metaReq = api('/metadata', {silent401: true}).catch(() => null);
       const accountsReq = api('/journal-accounts', {silent401: true}).catch(() => null);
       const presetsReq = api('/journal-accounts/presets', {silent401: true}).catch(() => null);
@@ -281,16 +300,9 @@ export default function JournalPage({theme = 'light'}) {
       setCsrf(session.csrf);
       setIdentity(session);
       if (session.authenticated) {
-        let [list, metadata] = await Promise.all([journalReq, metaReq]);
-        if (!list || !metadata) {
-          [list, metadata] = await Promise.all([api('/journal'), api('/metadata')]);
-        }
-        setCached('/journal', list);
+        const metadata = await metaReq || await api('/metadata');
         setCached('/metadata', metadata);
-        const normalized = list.map(normalize);
-        setRows(normalized);
         setMeta(metadata);
-        setEntry(prev => (prev.updated_at || prev.plan || prev.notes || prev.lesson || prev.trades.length ? (normalized.find(row => row.day === day) || prev) : (normalized.find(row => row.day === day) || blank(day))));
         accountsReq.then(res => {
           if (res) { setCached('/journal-accounts', res); setAccounts(res); }
           else api('/journal-accounts').then(fresh => { setCached('/journal-accounts', fresh); setAccounts(fresh); }).catch(() => {});
@@ -311,12 +323,54 @@ export default function JournalPage({theme = 'light'}) {
     document.title = 'Your Journal — PrimusTrader';
     boot();
     const loggedOut = () => {
-      setRows([]); setAccounts(null); setPresets([]);
-      setEntry(blank(day)); setIdentity({authenticated: false, auth_mode: 'google'}); setDirty(false);
+      setMonthData(null); setSearchData(null); setAccounts(null); setPresets([]);
+      setEntry(blank(day)); setSavedEntry(null); setSaveFailure(null);
+      setIdentity({authenticated: false, auth_mode: 'google'});
     };
     window.addEventListener('primus:logout', loggedOut);
     return () => window.removeEventListener('primus:logout', loggedOut);
   }, []);
+
+  useEffect(() => {
+    if (!identity?.authenticated || journalView !== 'log' || loadedDay === day) return;
+    const request = new AbortController();
+    setEntryLoadError('');
+    api(`/journal/${day}`, {signal: request.signal}).then(value => {
+      if (request.signal.aborted) return;
+      const row = normalize(value);
+      setEntry(row);
+      setSavedEntry(row);
+    }).catch(e => { if (!request.signal.aborted) setEntryLoadError(e.message); });
+    return () => request.abort();
+  }, [day, identity?.authenticated, journalView, loadedDay, loadAttempt]);
+
+  useEffect(() => {
+    if (loadedDay === day && focusOnLoad.current) {
+      focusOnLoad.current = false;
+      entryHeading.current?.focus();
+    }
+  }, [day, loadedDay]);
+
+  const query = searchQuery.trim().slice(0, 200);
+  const isFilteringEntries = Boolean(query) || entryFilter !== 'all';
+  const searchKey = new URLSearchParams({q: query, filter: entryFilter}).toString();
+  useEffect(() => {
+    if (!identity?.authenticated || journalView === 'accounts') return;
+    const request = new AbortController();
+    api(`/journal/summary?month=${month}`, {signal: request.signal}).then(rows => {
+      if (!request.signal.aborted) setMonthData({month, rows});
+    }).catch(e => { if (!request.signal.aborted) setMonthData({month, error: e.message}); });
+    return () => request.abort();
+  }, [identity?.authenticated, journalView, month, summaryRevision, journalRevision, loadAttempt]);
+
+  useEffect(() => {
+    if (!identity?.authenticated || journalView !== 'log' || !isFilteringEntries) return;
+    const request = new AbortController();
+    const timer = setTimeout(() => api(`/journal/summary?${searchKey}`, {signal: request.signal}).then(rows => {
+      if (!request.signal.aborted) setSearchData({key: searchKey, rows});
+    }).catch(e => { if (!request.signal.aborted) setSearchData({key: searchKey, error: e.message}); }), 200);
+    return () => { clearTimeout(timer); request.abort(); };
+  }, [identity?.authenticated, journalView, isFilteringEntries, searchKey, summaryRevision, journalRevision, loadAttempt]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -341,11 +395,12 @@ export default function JournalPage({theme = 'light'}) {
   const current = sections.find(item => item.id === section);
   const timezone = meta?.journal_preferences?.timezone || 'America/New_York';
 
-  function upsert(value) {
+  function upsert(value, submitted = null) {
     const row = normalize(value);
-    setRows(old => [...old.filter(item => item.day !== row.day), row].sort((a, b) => b.day.localeCompare(a.day)));
-    setEntry(row);
-    setDirty(false);
+    setSavedEntry(row);
+    setEntry(current => submitted && current.day === row.day ? rebaseJournalDraft(row, submitted, current, fields) : row);
+    setSummaryRevision(value => value + 1);
+    setSaveFailure(null);
   }
 
   function showDay(value) {
@@ -357,90 +412,87 @@ export default function JournalPage({theme = 'light'}) {
   }
 
   function selectDay(value) {
-    if (busy || !value) return false;
+    if (busy || saveInFlight.current || !value) return false;
     if (value === day) return true;
     if (dirty && !window.confirm('Leave this day without saving your changes?')) return false;
     clearTimeout(autoSaveTimer.current);
     showDay(value);
-    setEntry(rows.find(row => row.day === value) || blank(value));
-    setDirty(false); setNotice(''); setError(''); setExpanded(null);
+    setEntry(blank(value)); setSavedEntry(null);
+    setSaveFailure(null); setNotice(''); setError(''); setExpanded(null);
     return true;
   }
 
   function editSavedEntry(value) {
     if (!selectDay(value)) return;
-    requestAnimationFrame(() => entryHeading.current?.focus());
+    if (value === day && loadedDay === day) entryHeading.current?.focus();
+    else focusOnLoad.current = true;
   }
 
-  const buildBody = (target = entry) => ({
-    plan: target.plan,
-    notes: target.notes,
-    lesson: target.lesson,
-    mindset: target.mindset,
-    plan_followed: target.plan_followed,
-    no_trade_plan: target.traded_today === 'No' && Boolean(target.no_trade_plan),
-    traded_today: target.traded_today,
-    trades: target.trades.map(trade => ({
-      ...narrative(trade),
-      custom_fields: Object.fromEntries((meta?.custom_trade_fields || [])
-        .filter(({id}) => Object.hasOwn(trade.custom_fields || {}, id))
-        .map(({id}) => [id, trade.custom_fields[id]])),
-    })),
-  });
-
-  async function persist(target = entry) {
+  async function persist(target = entry, conflict = null) {
     clearTimeout(autoSaveTimer.current);
-    const saved = await api(`/journal/${target.day}`, {method: 'PUT', body: buildBody(target)});
-    upsert(saved);
-    return saved;
+    if (saveInFlight.current || !savedEntry || savedEntry.day !== target.day) return;
+    const changes = journalChanges(savedEntry, target, fields);
+    saveInFlight.current = true;
+    try {
+      const saved = await api(`/journal/${target.day}`, {method: 'PUT', body: {
+        ...changes,
+        expected_versions: Object.fromEntries(Object.keys(changes).map(key => [key,
+          (conflict?.fields.includes(key) ? conflict.entry : savedEntry).field_versions[key],
+        ])),
+        previously_saved: Boolean((conflict?.entry || savedEntry).updated_at),
+      }});
+      upsert(saved, target);
+      return saved;
+    } catch (e) {
+      setSaveFailure(e.status === 409 && e.detail?.entry ? e.detail : {message: e.message});
+      throw e;
+    } finally {
+      saveInFlight.current = false;
+    }
   }
 
-  async function save() {
-    if (busy || autoSaving) return;
+  async function save(conflict = null) {
+    const confirmed = conflict?.entry?.field_versions ? conflict : null;
+    if (busy || saveInFlight.current || loadedDay !== day || (saveFailure?.entry && !confirmed)) return;
     clearTimeout(autoSaveTimer.current);
     setBusy(true); setError('');
     try {
-      await persist();
+      await persist(entry, confirmed);
       setNotice(localSitePreview() ? 'Entry saved for this local preview.' : 'Entry saved.');
-    } catch (e) {
-      setError(e.message);
+    } catch {
+      // The shared save status retains the draft and reports the failure.
     } finally {
       setBusy(false);
     }
   }
 
-  // Quiet 4-second idle autosave so rapid clicks and E2E flows never race.
+  function useSavedFields() {
+    const row = normalize(saveFailure.entry);
+    setEntry(current => rebaseJournalDraft(row, savedEntry, current, fields, saveFailure.fields));
+    setSavedEntry(row);
+    setSaveFailure(null);
+    setSummaryRevision(value => value + 1);
+  }
+
   useEffect(() => {
     clearTimeout(autoSaveTimer.current);
-    if (!autoSaveEnabled || !dirty || busy || !identity?.authenticated || !meta) return;
-    const hasContent = Boolean(
-      entry.updated_at || entry.plan.trim() || entry.notes.trim() || entry.lesson.trim() ||
-      entry.trades.length || entry.plan_followed || entry.traded_today || entry.mindset !== 'Not set'
-    );
-    if (!hasContent) return;
+    if (!autoSaveEnabled || !dirty || busy || autoSaving || saveFailure || !identity?.authenticated || !meta) return;
     const snapshot = entry;
-    let currentSnapshot = true;
     autoSaveTimer.current = setTimeout(async () => {
       setAutoSaving(true);
       try {
-        const saved = await api(`/journal/${snapshot.day}`, {method: 'PUT', body: buildBody(snapshot)});
-        setRows(old => [...old.filter(item => item.day !== saved.day), normalize(saved)].sort((a, b) => b.day.localeCompare(a.day)));
-        setEntry(curr => curr === snapshot ? normalize(saved) : curr);
-        if (currentSnapshot) setDirty(false);
+        await persist(snapshot);
       } catch {
-        // Keep dirty state intact so user can manually retry Save.
+        // A retry uses the retained draft.
       } finally {
         setAutoSaving(false);
       }
     }, 4000);
-    return () => {
-      currentSnapshot = false;
-      clearTimeout(autoSaveTimer.current);
-    };
-  }, [entry, dirty, busy, autoSaveEnabled, identity?.authenticated, meta]);
+    return () => clearTimeout(autoSaveTimer.current);
+  }, [entry, savedEntry, dirty, busy, autoSaving, autoSaveEnabled, identity?.authenticated, meta, saveFailure]);
 
   async function upload(file, tradeId = '') {
-    if (!file || busy) return;
+    if (!file || busy || saveInFlight.current) return;
     if (file.size > 8 * 1024 * 1024) { setError('Choose a screenshot smaller than 8 MB.'); return; }
     setBusy(true); setError('');
     try {
@@ -459,12 +511,13 @@ export default function JournalPage({theme = 'light'}) {
   }
 
   async function removeImage(id) {
+    if (busy || saveInFlight.current) return;
     if (!window.confirm('Remove this screenshot from this entry?')) return;
     setBusy(true); setError('');
     try {
       const updated = await api(`/journal/${day}/images/${id}`, {method: 'DELETE'});
       setEntry(old => ({...old, images: updated.images}));
-      setRows(old => old.map(row => row.day === day ? {...row, images: updated.images} : row));
+      setSummaryRevision(value => value + 1);
       setNotice('Screenshot removed.');
     } catch (e) {
       setError(e.message);
@@ -473,9 +526,10 @@ export default function JournalPage({theme = 'light'}) {
     }
   }
 
-  function edit(field, value) { setEntry(old => ({...old, [field]: value})); setDirty(true); setNotice(''); }
+  function edit(field, value) { setEntry(old => ({...old, [field]: value})); setNotice(''); }
 
   function addTrade() {
+    if (entry.trades.length >= 30) return;
     const trade = {id: crypto.randomUUID().replaceAll('-', ''), symbol: '', direction: '', strategy: '', time: '', source: 'manual', notes: '', outcome: 'not_recorded', confirmations: [], lab_trade_id: null};
     edit('trades', [...entry.trades, trade]);
     setExpanded(trade.id);
@@ -505,7 +559,7 @@ export default function JournalPage({theme = 'light'}) {
       ...trade, [field]: value, ...(field === 'account_ids' ? {account_id: value.length === 1 ? value[0] : null} :
         field === 'account_id' ? {account_ids: value == null ? [] : [value]} : {}),
     } : trade)}));
-    setDirty(true); setNotice('');
+    setNotice('');
   }
 
   function removeTrade(id) {
@@ -536,15 +590,18 @@ export default function JournalPage({theme = 'light'}) {
     }
   }
 
-  async function prepareLab(trade) { setBusy(true); setError(''); try { await persist(); setLabDraft(trade); } catch (e) { setError(e.message); } finally { setBusy(false); } }
-  async function prepareLink(trade) { setBusy(true); setError(''); try { await persist(); const list = await api('/trades'); setLabTrades(list); setSelectedLink(trade.lab_trade_id ? String(trade.lab_trade_id) : ''); setLinking(trade); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function prepareLab(trade) { if (saveInFlight.current) return; setBusy(true); setError(''); try { await persist(); setLabDraft(trade); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function prepareLink(trade) { if (saveInFlight.current) return; setBusy(true); setError(''); try { await persist(); const list = await api('/trades'); setLabTrades(list); setSelectedLink(trade.lab_trade_id ? String(trade.lab_trade_id) : ''); setLinking(trade); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   async function linkTrade() { setBusy(true); setError(''); try { upsert(await api(`/journal/${day}/trades/${linking.id}/link`, {method: 'PUT', body: {trade_id: selectedLink ? Number(selectedLink) : null}})); setLinking(null); setNotice(selectedLink ? 'Trade linked. No duplicate was added to the Lab.' : 'Lab link removed. The original Lab trade stays saved.'); } catch (e) { setError(e.message); } finally { setBusy(false); } }
-  async function deleteDay() { setBusy(true); setError(''); try { if (dirty) await persist(); const result = await api(`/journal/${day}`, {method: 'DELETE'}); setUndoId(result.archive_id); setRows(old => old.filter(row => row.day !== day)); setEntry(blank(day)); setDirty(false); setExpanded(null); setDeleting(false); setNotice('Entry moved to deleted entries. Your Lab trades are unchanged.'); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function deleteDay() { if (busy || saveInFlight.current) return; setBusy(true); setError(''); try { if (dirty) await persist(); const result = await api(`/journal/${day}`, {method: 'DELETE'}); setUndoId(result.archive_id); setEntry(blank(day)); setSavedEntry(null); setSaveFailure(null); setSummaryRevision(value => value + 1); setExpanded(null); setDeleting(false); setNotice('Entry moved to deleted entries. Your Lab trades are unchanged.'); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   async function openTrash() { setError(''); try { setTrash(await api('/journal/trash')); } catch (e) { setError(e.message); } }
 
   function journalReset() {
-    setRows([]);
+    setMonthData(null);
+    setSearchData(null);
     setEntry(blank(day));
+    setSavedEntry(null);
+    setSaveFailure(null);
     setExpanded(null);
     setAccounts(null);
     setPresets([]);
@@ -554,7 +611,17 @@ export default function JournalPage({theme = 'light'}) {
     setJournalRevision(value => value + 1);
     boot();
   }
-  async function restoreDay(id) { setBusy(true); setError(''); try { const restored = await api(`/journal/trash/${id}/restore`, {method: 'POST'}); upsert(restored); showDay(restored.day); setTrash(null); setUndoId(null); setNotice('Journal entry restored.'); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function restoreDay(id) {
+    if (busy || saveInFlight.current) return;
+    setBusy(true); setError('');
+    try {
+      if (dirty) await persist();
+      const restored = await api(`/journal/trash/${id}/restore`, {method: 'POST'});
+      upsert(restored); showDay(restored.day); setTrash(null); setUndoId(null);
+      setNotice('Journal entry restored.');
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
   function shiftMonth(amount) { const date = new Date(month + '-15T12:00:00'); date.setMonth(date.getMonth() + amount); setMonth(ymd(date).slice(0, 7)); }
 
   const monthDate = new Date(month + '-01T12:00:00'), startOffset = (monthDate.getDay() + 6) % 7, monthDays = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate();
@@ -571,8 +638,14 @@ export default function JournalPage({theme = 'light'}) {
 
   // Live day P&L calculated directly from entry.trades while editing so numbers update instantly.
   const liveEntryRow = useMemo(() => {
-    if (!dirty) return entry;
-    const trade_results = entry.trades.map(t => ({
+    if (entry.trades === savedEntry?.trades) return entry;
+    const excluded = new Set(entry.excluded_trade_ids);
+    const seen = new Set();
+    const trade_results = entry.trades.filter(trade => {
+      if (trade.source === 'backtest' || excluded.has(trade.id) || seen.has(trade.lab_trade_id)) return false;
+      if (trade.lab_trade_id) seen.add(trade.lab_trade_id);
+      return true;
+    }).map(t => ({
       account_id: t.account_id ?? null,
       ...(tradeAccountIds(t).length > 1 ? {account_ids: tradeAccountIds(t)} : {}),
       net_pnl: t.net_pnl ?? null,
@@ -584,60 +657,19 @@ export default function JournalPage({theme = 'light'}) {
       trade_results,
       day_result: {net_pnl: sum, outcome: sum === null ? 'not_recorded' : sum > 0 ? 'win' : sum < 0 ? 'loss' : 'breakeven'},
     };
-  }, [entry, dirty]);
+  }, [entry, savedEntry]);
 
   const dayResult = dailyResult(liveEntryRow);
-  const hasDayTrades = entry.trades.some(trade => tradeMatchesFilter(trade, account, accounts));
-  const monthRows = rows.filter(row => row.day.startsWith(month));
-  const knownDays = new Set(rows.map(row => row.day));
-
-  // Active Cockpit KPI strip stats
-  const cockpitStats = useMemo(() => {
-    const activeAccts = filterAccountsByScope(accounts, 'active');
-    const blownAccts = (accounts || []).filter(a => a.status === 'blown');
-    const activeStart = activeAccts.reduce((s, a) => s + Number(a.starting_balance || 0), 0);
-    const activeAllPnl = rows.reduce((s, row) => {
-      const val = recordedTotal(scopedAccountResults(row, null, accounts));
-      return val != null ? s + val : s;
-    }, 0);
-    const monthPnl = monthRows.reduce((s, row) => {
-      const val = recordedTotal(scopedAccountResults(row, account, accounts));
-      return val != null ? s + val : s;
-    }, 0);
-    const hasMonthPnl = monthRows.some(row => recordedTotal(scopedAccountResults(row, account, accounts)) != null);
-    const taggedPlan = rows.filter(r => r.plan_followed);
-    const planYes = taggedPlan.filter(r => r.plan_followed === 'Yes').length;
-    const planPct = taggedPlan.length ? Math.round((planYes / taggedPlan.length) * 100) : null;
-    return {
-      activeCount: activeAccts.length,
-      blownCount: blownAccts.length,
-      activeBalance: Math.round((activeStart + activeAllPnl) * 100) / 100,
-      monthPnl: Math.round(monthPnl * 100) / 100,
-      hasMonthPnl,
-      planPct,
-      taggedPlanCount: taggedPlan.length,
-    };
-  }, [accounts, rows, monthRows, account]);
-
-  // Sidebar search & filter across all saved entries when active
-  const isFilteringEntries = Boolean(searchQuery.trim()) || entryFilter !== 'all';
-  const displayedEntries = useMemo(() => {
-    const pool = isFilteringEntries ? rows : monthRows;
-    const q = searchQuery.trim().toLowerCase();
-    return pool.filter(row => {
-      const res = dailyResult(row);
-      if (entryFilter === 'win' && res?.outcome !== 'win') return false;
-      if (entryFilter === 'loss' && res?.outcome !== 'loss') return false;
-      if (entryFilter === 'plan_no' && row.plan_followed !== 'No' && row.plan_followed !== 'Partly') return false;
-      if (entryFilter === 'trades' && !(row.trades && row.trades.length)) return false;
-      if (!q) return true;
-      const hay = [
-        row.day, row.plan, row.notes, row.lesson, row.mindset,
-        ...(row.trades || []).flatMap(t => [t.symbol, t.strategy, t.notes, t.level]),
-      ].filter(Boolean).join(' ').toLowerCase();
-      return hay.includes(q);
-    });
-  }, [rows, monthRows, isFilteringEntries, searchQuery, entryFilter, account, accounts]);
+  const hasDayTrades = (liveEntryRow.trade_results || []).some(trade => tradeMatchesFilter(trade, account, accounts));
+  const monthRows = monthData?.month === month ? monthData.rows || [] : [];
+  const knownDays = new Set(monthRows.map(row => row.day));
+  const historyData = isFilteringEntries ? searchData?.key === searchKey && searchData : monthData?.month === month && monthData;
+  const displayedEntries = historyData?.rows || [];
+  const monthPnl = overview.data?.monthly_pnl?.[month];
+  const planStats = overview.data?.insights?.plan;
+  const taggedDays = planStats ? Object.values(planStats).reduce((total, stat) => total + stat.days, 0) : 0;
+  const planPct = taggedDays ? Math.round((planStats.Yes.days / taggedDays) * 100) : null;
+  const selectedTradeCount = loadedDay === day ? entry.trades.length : monthRows.find(row => row.day === day)?.trade_count || 0;
 
   const dayLabTrades = labTrades.filter(trade => trade.entry_time && new Intl.DateTimeFormat('en-CA', {timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date(trade.entry_time)) === day);
   const linkChoices = [...dayLabTrades, ...labTrades.filter(trade => !dayLabTrades.some(other => other.id === trade.id))];
@@ -653,13 +685,25 @@ export default function JournalPage({theme = 'light'}) {
       const sep = prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : '';
       return {...old, [section]: (prev + sep + text).slice(0, section === 'notes' ? 20000 : 12000)};
     });
-    setDirty(true);
     setNotice('Voice note added.');
   }
 
   if (!identity || (identity.authenticated && !meta)) return <div className="pt-journal"><PrimusHeader active="journal"/><main className="pt-journal-loading">{error ? <><p role="alert">{error}</p><button className="pt-btn" onClick={boot}>Try again</button></> : 'Opening your private Journal…'}</main></div>;
   const entrancePreview = localSitePreview() && new URLSearchParams(location.search).get('preview') === 'signin';
   if (!identity.authenticated || entrancePreview) return <WorkspaceEntrance workspace="journal" session={entrancePreview ? {...identity, auth_mode: 'google'} : identity} ready={!entrancePreview && Boolean(identity.csrf)} onUnlocked={boot}/>;
+
+  const saveFeedback = saveFailure && <div className="pt-journal-error" role="alert">
+    {saveFailure.entry ? <>
+      <p>{saveFailure.message} {saveFailure.fields.map(field => conflictLabels[field]).join(', ')}.</p>
+      <div className="pj-conflict-actions">
+        <button type="button" className="pt-btn" disabled={busy} onClick={useSavedFields}>Use saved fields</button>
+        <button type="button" className="pt-btn" disabled={busy} onClick={() => save(saveFailure)}>Keep my edits</button>
+      </div>
+    </> : <>
+      <p>Journal save failed. Your edits are still here. {saveFailure.message}</p>
+      <button type="button" className="pt-btn" disabled={busy || autoSaving} onClick={save}>Retry save</button>
+    </>}
+  </div>;
 
   return <div className="pt-journal pj-workspace">
     <FloatingAura day={day} account={null} dirty={dirty}/>
@@ -673,7 +717,7 @@ export default function JournalPage({theme = 'light'}) {
           <p>Your session, your trades and the story behind them. All in one place.</p>
         </div>
         <div className="pj-heading-actions">
-          <div className="pj-view-switch segments-sliding" role="tablist" aria-label="Journal views"
+          <div className="pj-view-switch segments-sliding" role="tablist" aria-label="Journal views" onKeyDown={navigateTabs}
             style={{'--segment-count': 3, '--segment-index': ['log', 'performance', 'accounts'].indexOf(journalView)}}>
             <span className="segment-indicator" aria-hidden="true"/>
             <button
@@ -682,6 +726,7 @@ export default function JournalPage({theme = 'light'}) {
               id="journal-tab-log"
               aria-controls="journal-panel-log"
               aria-selected={journalView === 'log'}
+              tabIndex={journalView === 'log' ? 0 : -1}
               onClick={() => switchJournalView('log')}
             >
               <NotebookPen size={14} aria-hidden="true"/> Daily Log
@@ -692,6 +737,7 @@ export default function JournalPage({theme = 'light'}) {
               id="journal-tab-performance"
               aria-controls="journal-panel-performance"
               aria-selected={journalView === 'performance'}
+              tabIndex={journalView === 'performance' ? 0 : -1}
               onClick={() => switchJournalView('performance')}
             >
               <BarChart3 size={14} aria-hidden="true"/> Performance
@@ -702,6 +748,7 @@ export default function JournalPage({theme = 'light'}) {
               id="journal-tab-accounts"
               aria-controls="journal-panel-accounts"
               aria-selected={journalView === 'accounts'}
+              tabIndex={journalView === 'accounts' ? 0 : -1}
               onClick={() => switchJournalView('accounts')}
             >
               <Wallet size={14} aria-hidden="true"/> Accounts
@@ -712,6 +759,10 @@ export default function JournalPage({theme = 'light'}) {
 
       {journalView === 'log' && (
       <div className="pt-journal-layout" role="tabpanel" id="journal-panel-log" aria-labelledby="journal-tab-log">
+        <div className="pj-mobile-entry-actions" aria-label="Journal entry actions">
+          {!entry.trades.some(trade => trade.id === expanded) && <button type="button" className="pt-btn" disabled={busy || loadedDay !== day || entry.trades.length >= 30} onClick={addTrade}><Plus size={16}/> Add trade</button>}
+          <button type="button" className="pt-btn pt-btn-dark" disabled={busy || autoSaving || loadedDay !== day || Boolean(saveFailure?.entry)} onClick={save}><Save size={16}/> Save entry</button>
+        </div>
         <aside className="pt-journal-sidebar" aria-label="Journal calendar and history">
           <div className="pj-sidebar-actions">
             <button type="button" className="pj-sidebar-action" aria-current={day === today ? 'date' : undefined}
@@ -791,12 +842,14 @@ export default function JournalPage({theme = 'light'}) {
                       {dayDate(row.day).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})}
                       {r?.net_pnl != null && <em className={`pj-entry-pnl ${r.outcome}`}>{money(r.net_pnl)}</em>}
                     </strong>
-                    <small>{row.trades.length ? `${row.trades.length} trade${row.trades.length === 1 ? '' : 's'} · ` : ''}{row.lesson || row.notes || row.plan || 'Session saved'}</small>
+                    <small>{row.trade_count ? `${row.trade_count} trade${row.trade_count === 1 ? '' : 's'} · ` : ''}{row.preview || 'Session saved'}</small>
                   </span>
                   <NotebookPen size={14} aria-hidden="true"/>
                 </button>;
               })}
-              {!displayedEntries.length && <p>{isFilteringEntries ? 'No entries match your search or filter.' : 'No saved entries this month. Pick a day to start, or browse another month.'}</p>}
+              {historyData?.error ? <p role="alert">{historyData.error} <button type="button" className="inline-action" onClick={() => setLoadAttempt(value => value + 1)}>Retry history</button></p>
+                : !historyData ? <p role="status">Loading entries…</p>
+                : !displayedEntries.length && <p>{isFilteringEntries ? 'No entries match your search or filter.' : 'No saved entries this month. Pick a day to start, or browse another month.'}</p>}
             </div>
           </details>
           <a className="pt-download-notes" href="/api/journal/export"><Download size={16}/> Download your Journal</a>
@@ -806,7 +859,10 @@ export default function JournalPage({theme = 'light'}) {
           </button>
         </aside>
 
-        <section className="pt-day-editor" aria-label="Daily journal editor">
+        {loadedDay !== day ? <section className="pt-day-editor pj-day-loading" aria-label="Daily journal editor">
+          <h2>{niceDay(day)}</h2>
+          {entryLoadError ? <p role="alert">{entryLoadError} <button type="button" className="pt-btn" onClick={() => setLoadAttempt(value => value + 1)}>Retry entry</button></p> : <p role="status">Opening this day…</p>}
+        </section> : <section className="pt-day-editor" aria-label="Daily journal editor">
           <div className="pt-day-heading" id="journal-entry">
             <div>
               <span className="pt-overline">{day === today ? 'TODAY' : dayDate(day).toLocaleDateString('en-GB', {weekday: 'long'}).toUpperCase()}</span>
@@ -816,6 +872,8 @@ export default function JournalPage({theme = 'light'}) {
                   ? `Day P&L: ${money(dayResult.net_pnl)}${dirty ? ' (unsaved)' : ''}`
                   : hasDayTrades
                     ? 'Day P&L incomplete · enter a result for every trade'
+                    : entry.trades.some(trade => trade.source === 'backtest')
+                      ? 'Practice trades · excluded from account P&L'
                     : account === null
                       ? 'No trades recorded'
                       : 'No trades recorded for this selection'}
@@ -824,25 +882,26 @@ export default function JournalPage({theme = 'light'}) {
             </div>
             <div>
               <span className="pt-save-state" role="status">
-                {autoSaving ? 'Auto-saving…' : dirty ? 'Unsaved changes' : entry.updated_at ? <><Check size={15}/> Saved</> : 'A fresh page'}
+                {autoSaving ? 'Auto-saving…' : saveFailure ? 'Save needs attention' : dirty ? 'Unsaved changes' : savedEntry.updated_at ? <><Check size={15}/> Saved</> : 'A fresh page'}
               </span>
-              <button className="pt-btn pt-btn-dark" disabled={busy || autoSaving} onClick={save}><Save size={16}/>{busy ? 'Saving…' : 'Save entry'}</button>
-              <button className="pj-delete-entry" onClick={() => setDeleting(true)} disabled={busy || (!entry.updated_at && !dirty)} aria-label="Delete journal entry"><Trash2 size={17}/></button>
+              <button className="pt-btn pt-btn-dark pj-editor-save" disabled={busy || autoSaving || Boolean(saveFailure?.entry)} onClick={save}><Save size={16}/>{busy ? 'Saving…' : 'Save entry'}</button>
+              <button className="pj-delete-entry" onClick={() => setDeleting(true)} disabled={busy || autoSaving || (!savedEntry.updated_at && !dirty)} aria-label="Delete journal entry"><Trash2 size={17}/></button>
             </div>
           </div>
 
           <JournalPrep day={day} key={day}/>
 
-          {(error || notice) && <div className="pj-day-feedback">
+          {(error || notice || (saveFeedback && !focusSheet)) && <div className="pj-day-feedback">
+            {!focusSheet && saveFeedback}
             {error && <div className="pt-journal-error" role="alert">{error}</div>}
             {notice && <div className="pt-journal-success" role="status">{notice}{undoId && <button className="pj-undo" onClick={() => restoreDay(undoId)} disabled={busy}><Undo2 size={15}/> Undo</button>}</div>}
           </div>}
 
-          <div className="pt-entry-tabs segments-sliding" role="tablist" aria-label="Session writing sections"
+          <div className="pt-entry-tabs segments-sliding" role="tablist" aria-label="Session writing sections" onKeyDown={navigateTabs}
             style={{'--segment-count': sections.length, '--segment-index': sections.findIndex(item => item.id === section)}}>
             <span className="segment-indicator" aria-hidden="true"/>
             {sections.map((item, index) => (
-              <button key={item.id} type="button" role="tab" id={`tab-${item.id}`} aria-controls={`panel-${item.id}`} aria-selected={section === item.id} onClick={() => setSection(item.id)}>
+              <button key={item.id} type="button" role="tab" id={`tab-${item.id}`} aria-controls={`panel-${item.id}`} aria-selected={section === item.id} tabIndex={section === item.id ? 0 : -1} onClick={() => setSection(item.id)}>
                 <span>0{index + 1}</span>{item.label}{entry[item.id]?.trim() && <Check size={14}/>}
               </button>
             ))}
@@ -906,6 +965,8 @@ export default function JournalPage({theme = 'light'}) {
             busy={busy}
             autoSaving={autoSaving}
             dirty={dirty}
+            saveFeedback={saveFeedback}
+            saveBlocked={Boolean(saveFailure?.entry)}
             dictationNode={
               <VoiceDictationButton
                 cloudEnabled={Boolean(identity?.voice_journal_enabled)}
@@ -953,9 +1014,9 @@ export default function JournalPage({theme = 'light'}) {
 
           <JournalReplayImports key={journalRevision} onDelete={references => {
             const deleted = new Set(references);
-            const unlink = row => ({...row, trades: row.trades.map(trade => deleted.has(trade.replay_id) ? {...trade, replay_id: null} : trade)});
+            const unlink = row => row && ({...row, trades: row.trades.map(trade => deleted.has(trade.replay_id) ? {...trade, replay_id: null} : trade)});
             setEntry(unlink);
-            setRows(currentRows => currentRows.map(unlink));
+            setSavedEntry(unlink);
           }}/>
 
           <JournalTradeCards
@@ -970,7 +1031,7 @@ export default function JournalPage({theme = 'light'}) {
             onChange={editTrade}
             onSave={save}
             saving={busy || autoSaving}
-            savedTrades={rows.find(row => row.day === entry.day)?.trades || []}
+            savedTrades={savedEntry.trades}
             dirty={dirty}
             onAdd={addTrade}
             onDuplicate={duplicateTrade}
@@ -1000,42 +1061,42 @@ export default function JournalPage({theme = 'light'}) {
                 <input type="checkbox" checked={autoSaveEnabled} onChange={e => toggleAutoSave(e.target.checked)}/>
                 <span>Auto-save</span>
               </label>
-              <button className="pt-btn pt-btn-dark" onClick={save} disabled={busy || autoSaving}>{busy ? 'Saving…' : 'Save entry'} <Check size={16}/></button>
+              <button className="pt-btn pt-btn-dark" onClick={save} disabled={busy || autoSaving || Boolean(saveFailure?.entry)}>{busy ? 'Saving…' : 'Save entry'} <Check size={16}/></button>
             </div>
           </div>
-        </section>
+        </section>}
       </div>
       )}
 
       {journalView === 'performance' && (
         <div className="pj-performance-pane" role="tabpanel" id="journal-panel-performance" aria-labelledby="journal-tab-performance">
-          {accounts && (
+          {overview.data && (
             <section className="pj-kpi-strip" aria-label="Active journal overview">
               <div className="pj-kpi-card">
                 <span className="pj-kpi-label">Active balance</span>
-                <strong>{currencyFmt.format(cockpitStats.activeBalance)}</strong>
-                <small>{cockpitStats.activeCount} active{cockpitStats.blownCount > 0 ? ` · ${cockpitStats.blownCount} blown excluded` : ''}</small>
+                <strong>{currencyFmt.format(overview.data.current_balance)}</strong>
+                <small>{overview.data.counts.active} active{overview.data.counts.blown > 0 ? ` · ${overview.data.counts.blown} blown excluded` : ''}</small>
               </div>
               <div className="pj-kpi-card">
                 <span className="pj-kpi-label">{monthDate.toLocaleDateString('en-GB', {month: 'short', year: 'numeric'})} P&amp;L</span>
-                <strong className={cockpitStats.hasMonthPnl ? (cockpitStats.monthPnl < 0 ? 'loss' : cockpitStats.monthPnl > 0 ? 'gain' : '') : ''}>
-                  {cockpitStats.hasMonthPnl ? money(cockpitStats.monthPnl) : '—'}
+                <strong className={monthPnl < 0 ? 'loss' : monthPnl > 0 ? 'gain' : ''}>
+                  {monthPnl == null ? '—' : money(monthPnl)}
                 </strong>
                 <small>{monthRows.length} saved {monthRows.length === 1 ? 'day' : 'days'} this month</small>
               </div>
               <div className="pj-kpi-card">
                 <span className="pj-kpi-label">Plan followed</span>
-                <strong>{cockpitStats.planPct !== null ? `${cockpitStats.planPct}%` : '—'}</strong>
-                <small>{cockpitStats.taggedPlanCount ? `Across ${cockpitStats.taggedPlanCount} tagged sessions` : 'Tag sessions to track'}</small>
+                <strong>{planPct !== null ? `${planPct}%` : '—'}</strong>
+                <small>{taggedDays ? `Across ${taggedDays} tagged sessions` : 'Tag sessions to track'}</small>
               </div>
               <div className="pj-kpi-card">
                 <span className="pj-kpi-label">Journal archive</span>
-                <strong>{rows.length} {rows.length === 1 ? 'day' : 'days'}</strong>
-                <small>{entry.trades.length} {entry.trades.length === 1 ? 'trade' : 'trades'} on {dayDate(day).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'})}</small>
+                <strong>{overview.data.journal_days} {overview.data.journal_days === 1 ? 'day' : 'days'}</strong>
+                <small>{selectedTradeCount} {selectedTradeCount === 1 ? 'trade' : 'trades'} on {dayDate(day).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'})}</small>
               </div>
             </section>
           )}
-          <JournalEquity rows={rows} accounts={accounts} palette={meta.palette} theme={theme} onAskPrimax={triggerPrimaxDebrief}/>
+          <JournalEquity overview={overview} revision={performanceRevision} accounts={accounts} palette={meta.palette} theme={theme} onAskPrimax={triggerPrimaxDebrief}/>
         </div>
       )}
 

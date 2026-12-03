@@ -47,6 +47,7 @@ export default function App() {
     [labSettings, setLabSettings] = useState(false),
     [access, setAccess] = useState(false),
     [message, setMessage] = useState("");
+  const [riskReview, setRiskReview] = useState(null);
   const [importSettingsRequested, setImportSettingsRequested] = useState(false);
   const [filterEditor, setFilterEditor] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -148,7 +149,8 @@ export default function App() {
   useEffect(() => {
     if (page === "trades") document.getElementById("trades")?.scrollIntoView();
   }, [page, journalReady]);
-  function navigate(next) {
+  function navigate(next, review = null) {
+    setRiskReview(review);
     setPage(next);
     const section = next === "trades" ? "trades" : "results";
     history.pushState(
@@ -327,6 +329,7 @@ export default function App() {
                     refresh={refresh}
                     toast={toast}
                     onTrades={() => navigate("trades")}
+                    onRiskReview={(filters) => navigate('trades', filters)}
                     onResults={() => navigate("results")}
                     activeView={page}
                     onImport={() => navigate("import")}
@@ -341,6 +344,8 @@ export default function App() {
                     meta={meta}
                     refresh={refresh}
                     scope={scope}
+                    riskReview={riskReview}
+                    onClearRiskReview={() => setRiskReview(null)}
                     onImport={() => navigate("import")}
                     toast={toast}
                   />

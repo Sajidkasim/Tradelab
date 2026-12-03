@@ -171,9 +171,11 @@ test('Strategy Lab Monte Carlo stress test renders live state, interactive fan c
 
  // Now test the full populated stress-test view & interactive controls without mutating shared DB
  const seen=[];
+ let rejectNext=false;
  await page.route('**/api/lab/monte-carlo',async route=>{
   const body=route.request().postDataJSON();
   seen.push(body);
+  if(rejectNext){rejectNext=false;return route.fulfill({status:503,json:{detail:'Simulation temporarily unavailable.'}})}
   const h=body.horizon||100, dd=body.drawdown_r||10;
   const steps=[0,Math.round(h*0.25),Math.round(h*0.5),Math.round(h*0.75),h];
   const scale=h/100;
@@ -243,5 +245,31 @@ test('Strategy Lab Monte Carlo stress test renders live state, interactive fan c
  await page.setViewportSize({width:1440,height:900});
  await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
  await card.screenshot({path:info.outputPath('monte-carlo-1440-dark.png')});
+ rejectNext=true;
+ await card.getByRole('button',{name:'500',exact:true}).click();
+ await expect(card.getByRole('alert')).toContainText('Simulation temporarily unavailable.');
+ await expect(card.locator('.mc-fan')).toHaveCount(0);
+ await card.getByRole('button',{name:'Retry simulation',exact:true}).click();
+ await expect(card.getByRole('heading',{name:'Next 500 trades',exact:true})).toBeVisible();
  expect(errors).toEqual([]);
+});
+
+test('Lab review keeps the selected source and date', async ({page}) => {
+  await page.goto(origin + '/lab');
+  await page.getByRole('button', {name: 'Backtest results', exact: true}).click();
+  await page.getByText('Date range', {exact: true}).click();
+  await page.getByLabel(/^From ·/).fill('2026-07-18');
+  await page.getByLabel(/^To ·/).fill('2026-07-18');
+  await page.getByRole('button', {name: 'Done', exact: true}).click();
+  await page.getByRole('button', {name: 'Advanced metrics', exact: true}).click();
+  const breakdown = page.getByRole('region', {name: 'Backtest breakdown'});
+  await expect(breakdown).toContainText('1 closed trade');
+  await breakdown.getByRole('button', {name: 'Review missing risk'}).click();
+  const ledger = page.locator('#trades');
+  await expect(ledger.getByRole('group', {name: 'Risk review filter'})).toContainText('2026-07-18');
+  const rows = ledger.locator('.trade-table tbody tr');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('18 Jul 2026');
+  await ledger.getByRole('button', {name: 'Clear review filter'}).click();
+  await expect(rows).toHaveCount(8);
 });

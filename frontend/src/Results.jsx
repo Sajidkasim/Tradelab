@@ -67,6 +67,7 @@ export default function Results({
   revision,
   mode,
   onTrades,
+  onRiskReview,
   onResults,
   activeView,
   onImport,
@@ -741,11 +742,13 @@ export default function Results({
             onToggleDetail={() => {
               setDetail(!detail);
               setBreakdownActive(!detail);
+              if (!detail) requestAnimationFrame(() => document.getElementById('lab-breakdown')?.scrollIntoView({block: 'start'}));
             }}
             comparison={comparison}
             dimensions={dimensions}
             onComparisonChange={setComparison}
             onTrades={onTrades}
+            onRiskReview={(sample) => onRiskReview({...filters, scope: sample})}
             onImport={onImport}
             palette={meta.palette[mode]}
             mode={mode}

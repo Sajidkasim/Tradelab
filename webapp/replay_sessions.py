@@ -154,6 +154,12 @@ def load_history(day):
 class LayoutInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     layout:dict
+    keep_drawings: bool = False
+    drawing_revision: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+
+
+def _drawing_revision(layout):
+    return sha256(json.dumps(layout.get('drawings') or {}, sort_keys=True).encode()).hexdigest()
 
 class DrawingTemplateName(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -189,6 +195,7 @@ class ExportInput(BaseModel):
     strategy:str=Field(min_length=1,max_length=120)
     entry_cursor:int=Field(ge=0)
     setup:JournalInput|None=None
+    risk_amount: float | None = Field(default=None, gt=0, le=1_000_000_000, allow_inf_nan=False)
 
 @timed("projection + SL/TP hit checks")
 def projection(record,data):return project(data['markets'][record['root']]['bars'],record['spec'],record['commands'],compact=True)
@@ -253,7 +260,7 @@ def mount(app,config,workspace):
         key = _key(record['id'])
         defaults = chart_defaults(db)
         comparisons = record.get('comparison_charts', [])
-        return {
+        layouts = {
             'layout': db.get_setting(key + ':layout', defaults),
             'layout_secondary': db.get_setting(key + ':layout:secondary', {
                 **defaults, **({'symbol': comparisons[0]} if comparisons else {}),
@@ -262,6 +269,10 @@ def mount(app,config,workspace):
                 **defaults, **({'symbol': comparisons[1]} if len(comparisons) == 2 else {}),
             }),
         }
+        layouts['drawing_revisions'] = {pane: _drawing_revision(layouts[field]) for pane, field in (
+            ('primary', 'layout'), ('secondary', 'layout_secondary'), ('tertiary', 'layout_tertiary'),
+        )}
+        return layouts
 
     def history(day, root=None):
         if root in spot_replay.SYMBOLS:
@@ -640,13 +651,25 @@ def mount(app,config,workspace):
     @app.put('/api/backtesting/sessions/{sid}/layout')
     def layout(sid:str,payload:LayoutInput,pane:Literal['primary','secondary','tertiary']='primary',defaults:bool=True,member=Depends(workspace)):
         local_only()
-        if len(json.dumps(payload.layout))>250000:raise HTTPException(422,'Chart layout is too large.')
         with app.state.workspaces.workspace_lock(member['key']):
             db=database(member);get_record(db,sid)
-            db.set_setting(_key(sid)+(':layout' if pane=='primary' else f':layout:{pane}'),payload.layout)
-            if defaults:db.set_setting(DEFAULTS,{key:value for key,value in payload.layout.items() if key in DEFAULT_FIELDS})
+            key = _key(sid) + (':layout' if pane == 'primary' else f':layout:{pane}')
+            saved = db.get_setting(key, {})
+            revised = dict(payload.layout)
+            if payload.keep_drawings:
+                revised.pop('drawings', None)
+                if 'drawings' in saved:
+                    revised['drawings'] = saved['drawings']
+            elif (payload.drawing_revision and payload.drawing_revision != _drawing_revision(saved)
+                  and _drawing_revision(revised) != _drawing_revision(saved)):
+                raise HTTPException(409, 'Drawings were saved in another tab. Reopen the latest session before editing them.')
+            if len(json.dumps(revised)) > 250000:
+                raise HTTPException(422, 'Chart layout is too large.')
+            db.set_setting(key, revised)
+            if defaults:
+                db.set_setting(DEFAULTS, {key: value for key, value in revised.items() if key in DEFAULT_FIELDS})
             app.state.workspaces.bump(member['key'])
-        return {'saved':True}
+        return {'saved': True, 'drawing_revision': _drawing_revision(revised)}
     @app.post('/api/backtesting/sessions/{sid}/export')
     def export(sid:str,payload:ExportInput,member=Depends(replay_slot)):
         local_only()
@@ -656,7 +679,8 @@ def mount(app,config,workspace):
             plan=projection(record,checked_data(record))
             trade=next((t for t in plan['trades'] if t['entry_cursor']==payload.entry_cursor and t['exit_cursor']<=record['cursor']),None)
             if not trade:raise HTTPException(422,'Save progress after this trade closes before sending it.')
-            result=transfer(db,record,trade,payload.destination,payload.strategy,payload.setup.model_dump() if payload.setup else None)
+            result=transfer(db,record,trade,payload.destination,payload.strategy,
+                            payload.setup.model_dump() if payload.setup else None, payload.risk_amount)
             app.state.workspaces.bump(member['key']);return result
 
     @app.get('/api/backtesting/sessions/{sid}/chart-history')

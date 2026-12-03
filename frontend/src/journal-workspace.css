@@ -58,6 +58,14 @@
 .pj-trade-edit-label{color:var(--pt-focus);font-size:12px;font-weight:600;white-space:nowrap}
 .pj-trade-toolbar{position:sticky;bottom:0;z-index:4;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px;padding:8px 0 max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--pt-line);background:var(--pt-white)}
 .pj-trade-toolbar-status{margin-inline-end:auto;font-size:12px;color:var(--pt-muted)}
+.pj-mobile-entry-actions{display:none}
+.pj-day-loading{padding:1.5rem}
+.pj-conflict-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+@media(max-width:650px){
+  .pj-mobile-entry-actions{display:flex;justify-content:flex-end;gap:8px}
+  .pj-workspace .pt-day-heading .pj-editor-save{display:none}
+  .pj-trade-toolbar:not(:has(.pj-trade-toolbar-status)){display:none}
+}
 @media(max-width:768px){.pj-trade-toolbar{bottom:calc(56px + env(safe-area-inset-bottom,0px));padding-bottom:8px}}
 @media(max-width:650px){.pj-trade-toolbar{justify-content:flex-start;padding-inline-end:52px}.pj-trade-toolbar-status{width:100%}.pj-trade-toolbar .pt-btn{padding-inline:8px;font-size:12px}.pj-trade-toolbar .pt-btn svg{display:none}}
 .pj-trade-summary>svg{flex-shrink:0;transition:transform .15s}.pj-trade-card.is-open>.pj-trade-summary>svg{transform:rotate(180deg)}
@@ -1198,6 +1206,8 @@
   background:#151c19;
   border-top-color:#242e2a;
 }
+.pj-focus-save-feedback { flex:1 0 100%; }
+.pj-focus-save-feedback p { margin:0 0 8px; }
 .pj-focus-stats {
   display:flex;
   align-items:center;

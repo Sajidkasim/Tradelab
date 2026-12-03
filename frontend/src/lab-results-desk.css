@@ -259,9 +259,12 @@
 .sl-equity-heading {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 4px 16px;
 }
+.sl-equity-heading > .lab-advanced-toggle { margin-inline-start: auto; }
+.lab-risk-review-scope { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.lab-risk-review-scope > span { color: var(--tl-muted); font-size: 12px; }
 
 .sl-equity-heading h2 {
   margin: 0;

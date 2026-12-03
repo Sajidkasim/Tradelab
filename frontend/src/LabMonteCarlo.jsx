@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Info, ShieldAlert } from "lucide-react";
+import { Button } from './components';
 import { api } from "./api";
 import { percent, rvalue } from "./format";
 
@@ -148,7 +149,7 @@ function EdgeMeter({ edge, sample }) {
   </div>;
 }
 
-function Verdict({ data, onTrades }) {
+function Verdict({ data, onRiskReview }) {
   const { edge, sample } = data;
   const verdict = VERDICTS[edge.verdict] || VERDICTS.insufficient;
   const resamples = edge.resamples ?? data.n_sims;
@@ -168,7 +169,7 @@ function Verdict({ data, onTrades }) {
       <p className="mc-verdict-detail">{detail}</p>
       {edge.verdict === "insufficient" && <div className="mc-progress">
         <span className="mc-progress-bar" aria-hidden="true"><span style={{ width: `${progress}%` }}/></span>
-        {data.missing_risk > 0 && onTrades && <button type="button" className="inline-action" onClick={onTrades}>
+        {data.missing_risk > 0 && onRiskReview && <button type="button" className="inline-action" onClick={() => onRiskReview(data.scope)}>
           Review {data.missing_risk} {data.missing_risk === 1 ? "trade" : "trades"} missing risk
         </button>}
       </div>}
@@ -205,15 +206,14 @@ function preferredSource(scope, samples) {
   return live > 0 && bt === 0 ? "Forward testing" : "Backtesting";
 }
 
-export default function LabMonteCarlo({ scope, samples, filters, revision, onTrades }) {
+export default function LabMonteCarlo({ scope, samples, filters, revision, onRiskReview }) {
   const [source, setSource] = useState(() => preferredSource(scope, samples));
   const [horizon, setHorizon] = useState(100);
   const [drawdownR, setDrawdownR] = useState(10);
   const [draft, setDraft] = useState("10");
   const [method, setMethod] = useState("block");
-  const [data, setData] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [response, setResponse] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
   const ref = useRef(null);
 
@@ -245,23 +245,28 @@ export default function LabMonteCarlo({ scope, samples, filters, revision, onTra
     return () => clearTimeout(timer);
   }, [draftValue]);
 
+  const effectiveSource = scope === 'All' ? source : scope;
+  const body = useMemo(() => mcRequestBody(filters, effectiveSource, horizon, drawdownR, method),
+    [filters, effectiveSource, horizon, drawdownR, method]);
+  const requestKey = JSON.stringify([body, revision, attempt]);
+  const current = response?.key === requestKey ? response : null;
+  const {data, error} = current || {};
+  const busy = visible && !current;
+
   useEffect(() => {
     if (!visible) return undefined;
     const controller = new AbortController();
-    setBusy(true);
-    setError("");
     const timer = setTimeout(() => {
-      api("/lab/monte-carlo", { method: "POST", body: mcRequestBody(filters, source, horizon, drawdownR, method), signal: controller.signal })
-        .then((result) => { if (!controller.signal.aborted) setData(result); })
-        .catch((e) => { if (e.name !== "AbortError" && !controller.signal.aborted) setError(e.message); })
-        .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+      api("/lab/monte-carlo", { method: "POST", body, signal: controller.signal })
+        .then((data) => { if (!controller.signal.aborted) setResponse({key: requestKey, data}); })
+        .catch((e) => { if (!controller.signal.aborted) setResponse({key: requestKey, error: e.message}); });
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [visible, filters, source, horizon, drawdownR, method, revision]);
+  }, [visible, body, requestKey]);
 
   const ready = data?.projection && data.edge?.verdict !== "insufficient";
-  const tone = source === "Backtesting" ? "backtest" : "live";
-  const animKey = `${source}-${horizon}-${method}`;
+  const tone = effectiveSource === "Backtesting" ? "backtest" : "live";
+  const animKey = `${effectiveSource}-${horizon}-${method}`;
   return <section ref={ref} className={`card mc-card lab-tone-${tone}`} aria-labelledby="mc-title" aria-busy={busy}>
     <header className="mc-head">
       <div>
@@ -309,10 +314,10 @@ export default function LabMonteCarlo({ scope, samples, filters, revision, onTra
         : "Tip: drawdown limit in R = your max loss ÷ risk per trade (e.g. $2,000 ÷ $200 = 10R)."}
     </p>
 
-    {error && <p className="mc-error" role="alert">{error}</p>}
+    {error && <div className="mc-error"><p role="alert">{error}</p><Button onClick={() => setAttempt(value => value + 1)}>Retry simulation</Button></div>}
     {!data && !error && <div className="mc-skeleton" role="status">Running 5,000 simulations…</div>}
-    {data && <div className={`mc-body${busy ? " is-updating" : ""}`}>
-      <Verdict data={data} onTrades={onTrades}/>
+    {data && <div className="mc-body">
+      <Verdict data={data} onRiskReview={onRiskReview}/>
       {ready && <>
         <div className="mc-chart-card">
           <div className="mc-chart-head">

@@ -168,8 +168,28 @@ def test_layout_and_explicit_transfer_are_private_repeat_safe_and_preserve_resul
     assert client.post(f'/api/backtesting/sessions/{sid}/export',json=body).json()==result.json()
     trades=client.get('/api/trades').json();assert len(trades)==1
     assert trades[0]['net_pnl']==6 and trades[0]['r_multiple'] is None
-    from webapp.daily_journal import entry
-    assert len(entry(app.state.workspaces.database('owner'),result.json()['journal_day'])['trades'])==1
+    from webapp.daily_journal import entry, equity_and_insights
+    database = app.state.workspaces.database('owner')
+    assert len(entry(database, result.json()['journal_day'])['trades']) == 1
+    assert equity_and_insights(database)['net_pnl'] == 0
+    assert client.post(f'/api/backtesting/sessions/{sid}/export', json={**body, 'risk_amount': 12}).json() == result.json()
+    recorded = client.get('/api/trades').json()
+    assert len(recorded) == 1 and recorded[0]['r_multiple'] == .5
+
+
+def test_replay_layout_settings_cannot_replace_newer_drawings(local, candles):
+    client, _ = local
+    initial = create(client)
+    path = f"/api/backtesting/sessions/{initial['session']['id']}"
+    version = initial['drawing_revisions']['primary']
+    drawings = {'practice:NQ': {'version': 1, 'drawings': [{'id': 'line-one'}]}}
+    assert client.put(path + '/layout', json={'layout': {'drawings': drawings}, 'drawing_revision': version}).status_code == 200
+    settings = client.put(path + '/layout', json={'layout': {'timeframe': '5'}, 'keep_drawings': True})
+    assert settings.status_code == 200
+    assert client.get(path + '/layouts').json()['layout'] == {'timeframe': '5', 'drawings': drawings}
+    stale = client.put(path + '/layout', json={'layout': {'drawings': {}}, 'drawing_revision': version})
+    assert stale.status_code == 409
+    assert client.get(path + '/layouts').json()['layout']['drawings'] == drawings
 
 def test_replay_concurrent_reads_at_5_10_25_users(local,candles):
     from concurrent.futures import ThreadPoolExecutor

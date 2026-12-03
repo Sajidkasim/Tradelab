@@ -26,6 +26,14 @@ import { reviewIssues } from "./research";
 
 const PAGE_SIZE = 8;
 
+function ledgerPage(query, riskReview, signal) {
+  if (!riskReview) return api(`/trades/page?${query}`, {signal});
+  const params = new URLSearchParams(query);
+  return api('/trades/risk-review', {method: 'POST', signal, body: {
+    filters: riskReview, page: Number(params.get('page')), size: PAGE_SIZE,
+  }});
+}
+
 export default function Trades({
   meta,
   revision,
@@ -33,6 +41,8 @@ export default function Trades({
   onImport,
   toast,
   scope,
+  riskReview,
+  onClearRiskReview,
 }) {
   const { timezone: journalZone, clockName } = useJournalClock();
   const [linkedTrade, setLinkedTrade] = useState(null);
@@ -64,22 +74,23 @@ export default function Trades({
   const [pageError, setPageError] = useState("");
   const [retry, setRetry] = useState(0);
   const query = new URLSearchParams({scope, pending, page, size:PAGE_SIZE}).toString();
+  const requestKey = JSON.stringify([query, riskReview]);
   useEffect(() => {
     const controller = new AbortController();
     setPageError("");
-    api(`/trades/page?${query}`, {signal:controller.signal})
-      .then((value) => {if (!controller.signal.aborted) setResult({...value, query});})
+    ledgerPage(query, riskReview, controller.signal)
+      .then((value) => {if (!controller.signal.aborted) setResult({...value, requestKey});})
       .catch((failure) => {if (!controller.signal.aborted) setPageError(failure.message);});
     return () => controller.abort();
-  }, [query, revision, retry]);
-  const current = result?.query === query ? result : null;
+  }, [query, requestKey, riskReview, revision, retry]);
+  const current = result?.requestKey === requestKey ? result : null;
   const queue = current?.items || [];
   const total = current?.total || 0;
   const currentPage = current?.page || 0;
   useEffect(() => {
     setPage(0);
     setSelected([]);
-  }, [scope]);
+  }, [scope, riskReview]);
   async function removeTrade() {
     setBusy(true);
     setError("");
@@ -109,12 +120,12 @@ export default function Trades({
     setBusy(true);
     try {
       const nextQuery = new URLSearchParams({scope, pending: true, page: 0, size: PAGE_SIZE});
-      const {items} = await api(`/trades/page?${nextQuery}`);
+      const {items} = await ledgerPage(nextQuery, riskReview);
       const next = items[0];
-      setPending(true);
+      setPending(!riskReview);
       setPage(0);
       setSelected([]);
-      setFocusField(null);
+      setFocusField(riskReview ? 'risk' : null);
       setLinkedTrade(next || null);
       setOpened(next?.id ?? null);
     } catch (failure) {
@@ -129,13 +140,13 @@ export default function Trades({
     toast(updated ? "Trade updated. Results use your saved labels." : "Trade saved. Ready for the next.");
     if (updated && next) {
       const index = Math.max(0, queue.findIndex((item) => item.id === updated.id));
-      let fresh = await api(`/trades/page?${query}`);
+      let fresh = await ledgerPage(query, riskReview);
       let following = fresh.page < currentPage ? fresh.items.at(-1) : fresh.items[index];
       if (following?.id === updated.id) following = fresh.items[index + 1];
       if (!following && (fresh.page + 1) * PAGE_SIZE < fresh.total) {
         const nextQuery = new URLSearchParams(query);
         nextQuery.set('page', fresh.page + 1);
-        fresh = await api(`/trades/page?${nextQuery}`);
+        fresh = await ledgerPage(nextQuery, riskReview);
         following = fresh.items[0];
         setPage(fresh.page);
       }
@@ -179,7 +190,12 @@ export default function Trades({
         }
       />
       <div className="trade-review-toolbar">
-        <Segments
+        {riskReview ? <div className="lab-risk-review-scope" role="group" aria-label="Risk review filter">
+          <strong>Missing original risk</strong>
+          <span>{riskReview.scope === 'Backtesting' ? 'Backtest' : 'Live'} · {riskReview.strategy === 'All strategies' ? 'All setups' : riskReview.strategy}
+            {(riskReview.start || riskReview.end) && ` · ${riskReview.start || 'Any start'} to ${riskReview.end || 'Any end'}`}</span>
+          <Button onClick={onClearRiskReview}>Clear review filter</Button>
+        </div> : <Segments
           label="Trade list"
           sliding="adaptive"
           values={[
@@ -192,7 +208,7 @@ export default function Trades({
             setPage(0);
             setSelected([]);
           }}
-        />
+        />}
         {pendingCount > 0 && (
           <Button onClick={reviewNext} busy={busy}>
             Review next <ArrowUpRight size={14} />
@@ -203,8 +219,8 @@ export default function Trades({
         <div className="section-title">
           <div>
             <p>
-              {total} trades ·{" "}
-              {scope === "All"
+              {total} {total === 1 ? 'trade' : 'trades'} ·{" "}
+              {riskReview ? `${riskReview.scope === 'Backtesting' ? 'Backtest' : 'Live'} · Filtered review` : scope === "All"
                 ? "All sources"
                 : scope === "Forward testing"
                   ? "Live"
@@ -406,14 +422,14 @@ export default function Trades({
               ) : undefined
             }
             title={
-              pending
+              riskReview ? 'No matching trades are missing risk' : pending
                 ? "All caught up"
                 : meta.trade_count
                   ? "No trades match these filters"
                   : "No trades yet"
             }
           >
-            {pending
+            {riskReview ? 'Clear the review filter to see all trades.' : pending
               ? "These trades have their strategy and confirmations checked. Choose All trades to view your trades."
               : "Use Add trade or Import above to get started."}
           </Empty>

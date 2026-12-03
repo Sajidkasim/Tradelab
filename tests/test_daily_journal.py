@@ -44,6 +44,85 @@ def picture():
     return data.getvalue()
 
 
+def test_journal_merges_independent_edits_and_reports_overlapping_fields(draft):
+    client, _, state = draft
+    login(client, state)
+    path = '/api/journal/2026-02-03'
+    base = client.put(path, json={'plan': 'Original', 'lesson': 'Original review'}).json()
+    versions = base['field_versions']
+
+    def save(field, value, expected=versions):
+        return client.put(path, json={field: value, 'expected_versions': {field: expected[field]}, 'previously_saved': True})
+
+    assert save('plan', 'Saved from tab one').status_code == 200
+    second = save('lesson', 'Saved from tab two')
+    assert second.status_code == 200
+    assert second.json()['plan'] == 'Saved from tab one'
+    conflict = save('plan', 'Overlapping change')
+    assert conflict.status_code == 409
+    detail = conflict.json()['detail']
+    assert detail['fields'] == ['plan']
+    assert detail['entry']['lesson'] == 'Saved from tab two'
+    assert save('plan', 'Overlapping change', detail['entry']['field_versions']).status_code == 200
+
+
+def test_journal_counts_link_once_and_filters_old_duplicate_rows(draft):
+    from uuid import uuid4
+    from webapp.daily_journal import PREFIX
+
+    client, app, state = draft
+    login(client, state)
+    database = app.state.workspaces.database('owner')
+    day_one, day_two = '2026-02-28', '2026-03-01'
+    result = client.post('/api/trades', json={
+        'account_id': database.accounts()[0].id, 'symbol': 'NQ', 'direction': 'long',
+        'source': 'manual', 'strategy': 'Review sample', 'net_pnl': 150, 'risk_amount': 75,
+        'entry_time': day_one + 'T15:00:00Z', 'exit_time': day_one + 'T15:15:00Z', 'labels': {},
+    })
+    assert result.status_code == 200, result.text
+    lab_id = client.get('/api/trades').json()[0]['id']
+    cards = [uuid4().hex, uuid4().hex]
+    for day, card in zip((day_one, day_two), cards):
+        assert client.put(f'/api/journal/{day}', json={'trades': [{'id': card}]}).status_code == 200
+    assert client.put(f'/api/journal/{day_one}/trades/{cards[0]}/link', json={'trade_id': lab_id}).status_code == 200
+    duplicate = client.put(f'/api/journal/{day_two}/trades/{cards[1]}/link', json={'trade_id': lab_id})
+    assert duplicate.status_code == 422 and day_one in duplicate.text
+
+    older_record = database.get_setting(PREFIX + day_two)
+    older_record['trades'][0]['lab_trade_id'] = lab_id
+    database.set_setting(PREFIX + day_two, older_record)
+    monthly = client.get('/api/journal/summary', params={'month': '2026-03'}).json()
+    assert [(row['day'], row['trade_count'], row['day_result']['net_pnl']) for row in monthly] == [(day_two, 1, None)]
+    assert client.get('/api/journal/equity').json()['net_pnl'] == 150
+
+
+def test_journal_equity_adds_capital_on_activation_and_excludes_practice(draft):
+    from uuid import uuid4
+
+    client, _, state = draft
+    login(client, state)
+    accounts = []
+    for name, day in [('First', '2026-01-01'), ('Second', '2026-02-20')]:
+        account = client.post('/api/journal-accounts', json={
+            'name': name, 'account_type': 'Funded', 'starting_balance': 50000, 'activated_on': day,
+        })
+        assert account.status_code == 201
+        accounts.append(account.json()['id'])
+    assert client.put('/api/journal/2026-02-01', json={'trades': [
+        {'id': uuid4().hex, 'account_id': accounts[0], 'net_pnl': 100},
+        {'id': uuid4().hex, 'account_id': accounts[0], 'net_pnl': 30, 'source': 'backtest'},
+    ], 'lesson': 'Match this note across months'}).status_code == 200
+    assert client.put('/api/journal/2026-02-24', json={'trades': [
+        {'id': uuid4().hex, 'account_id': accounts[1], 'net_pnl': -40},
+    ]}).status_code == 200
+    equity = client.get('/api/journal/equity?scope=funded').json()
+    assert equity['series'][1] == {'day': '2026-02-01', 'pnl': 100, 'balance': 50100}
+    assert equity['series'][2] == {'day': '2026-02-20', 'pnl': None, 'capital': 50000, 'balance': 100100}
+    assert equity['net_pnl'] == 60 and equity['monthly_pnl'] == {'2026-02': 60}
+    history = client.get('/api/journal/summary', params={'q': 'ACROSS MONTHS'}).json()
+    assert history[0]['trade_count'] == 2 and 'trades' not in history[0] and history[0]['day_result']['net_pnl'] == 100
+
+
 def test_master_journal_reset_requires_code_and_preserves_shared_data(draft, monkeypatch):
     from webapp import journal_replay, routes_journal
 

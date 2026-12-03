@@ -3,6 +3,47 @@ const origin='http://127.0.0.1:8119';
 const day='2026-08-12';
 async function choose(card,label,value){await card.getByRole('combobox',{name:label,exact:true}).click();await card.getByRole('option',{name:value,exact:true}).click()}
 
+test('keeps a draft when autosave fails and loads only the open day and month', async ({page}) => {
+  const day = '2030-08-09';
+  const reads = [];
+  page.on('request', request => {
+    if (request.method() === 'GET' && request.url().includes('/api/journal')) reads.push(new URL(request.url()));
+  });
+  let failNextSave = true;
+  await page.route(`**/api/journal/${day}`, route => {
+    if (route.request().method() === 'PUT' && failNextSave) {
+      failNextSave = false;
+      return route.fulfill({status: 503, json: {detail: 'Temporary save failure.'}});
+    }
+    return route.continue();
+  });
+  await page.setViewportSize({width:390, height:760});
+  await page.goto(`${origin}/journal?day=${day}`);
+  const add = page.getByRole('button', {name: 'Add trade', exact: true});
+  await expect(add).toBeInViewport({ratio:1});
+  const tab = page.getByRole('tab', {name: /Before the session/});
+  await tab.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('tab', {name: /During the session/})).toBeFocused();
+  await page.getByRole('button', {name: 'Expand', exact: true}).click();
+  const editor = page.getByRole('dialog', {name: /Journal focus view/});
+  const notes = editor.getByRole('textbox', {name: 'During the session (expanded)', exact: true});
+  await notes.fill('Retain my draft.');
+  const retry = editor.getByRole('button', {name: 'Retry save', exact: true});
+  await expect(retry).toBeVisible({timeout: 8000});
+  await expect(notes).toHaveValue('Retain my draft.');
+  await retry.click();
+  await expect(editor.getByRole('status')).toHaveText('Saved');
+  await editor.getByRole('button', {name: 'Close expanded journal'}).click();
+  await expect(page.getByText('Entry saved for this local preview.', {exact: true})).toBeVisible();
+  await page.reload();
+  await page.getByRole('tab', {name: /During the session/}).click();
+  await expect(page.getByRole('textbox', {name: 'During the session', exact: true})).toHaveValue('Retain my draft.');
+  expect(reads.some(url => url.pathname === '/api/journal')).toBe(false);
+  expect(reads.some(url => url.pathname === '/api/journal/summary' && url.searchParams.get('month') === '2030-08')).toBe(true);
+  expect(reads.some(url => url.pathname === `/api/journal/${day}`)).toBe(true);
+});
+
 test('offers a Journal backup and confirms the master reset with an email code', async ({page}) => {
   const scope = {entries: 2, trash: 1, accounts: 2, imports: 3, presets: 0, shared_accounts: 1};
   await page.route('**/api/journal/reset/preview', route => route.fulfill({json: {

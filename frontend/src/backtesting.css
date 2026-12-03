@@ -658,6 +658,7 @@ body:has(.backtesting-workspace){overflow:hidden}
 
 
 /* The shared toolbar owns the scroll on phones, including the timeframe row. */
+.bt-mobile-charts { display: none; }
 @media (max-width: 720px) {
   .bt-shared-toolbar .bt-toolbar .bt-timeframes {
     width: auto;
@@ -669,4 +670,13 @@ body:has(.backtesting-workspace){overflow:hidden}
     overflow: visible;
   }
   .bt-shared-toolbar .bt-toolbar .bt-timeframes button { flex: none; }
+}
+
+@media (max-width: 650px) {
+  .bt-layout:has(.bt-mobile-charts) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .bt-mobile-charts { display: flex; gap: 4px; padding: 4px; margin: 4px 8px; justify-self: center; border: 1px solid var(--bt-border); border-radius: 999px; --slide-fill: var(--bt-selected); }
+  .bt-mobile-charts > button { position: relative; min-height: 36px; padding: 0 12px; color: var(--bt-muted); white-space: nowrap; background: transparent; border: 0; }
+  .bt-mobile-charts > button[aria-pressed="true"] { color: var(--bt-ink); }
+  .bt-layout .bt-panes-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0; }
+  .bt-layout .bt-panes-split > .bt-chart-pane:not(.is-selected) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 }

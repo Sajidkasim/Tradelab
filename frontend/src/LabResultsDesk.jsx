@@ -77,14 +77,14 @@ function Strategies({ sources, setups, setup, onSetupChange }) {
   </section>;
 }
 
-function DetailedSample({ sample, busy, onTrades }) {
+function DetailedSample({ sample, busy, onRiskReview }) {
   const { stats, fixed_rr: fixed } = sample;
   const useFixed = fixed?.complete && sample.r_count === 0;
   const hasDistribution = sample.distribution?.total > 0;
   const values = [
     ["Net P&L", money(stats.net_pnl)], ["Net R", rvalue(sample.r_equity?.net_r)],
     ["Win rate", percent(stats.win_rate)],
-    ["95% win-rate interval", stats.win_rate_ci.map(percent).join("–")],
+    ["95% win-rate interval", stats.win_rate == null ? "—" : stats.win_rate_ci.map(percent).join("–")],
     ["Profit factor", number(stats.profit_factor)], ["Payoff ratio", number(stats.payoff_ratio)],
     ["Expectancy / trade", money(stats.expectancy)], ["Max drawdown ($)", drawdown(stats.max_drawdown, money)],
     ["Sharpe ratio", number(stats.sharpe)], ["Sortino ratio", number(stats.sortino)],
@@ -100,7 +100,7 @@ function DetailedSample({ sample, busy, onTrades }) {
         <dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <p className="muted">{stats.wins} wins · {stats.losses} losses · {stats.scratches} break-even</p>
         {useFixed && <p className="muted">Fixed average R uses tagged full-target and full-stop outcomes before costs.</p>}
-        {sample.r_count < stats.trades && <button type="button" className="inline-action" onClick={onTrades}>Review missing risk</button>}
+        {sample.r_count < stats.trades && <button type="button" className="inline-action" onClick={() => onRiskReview(sample.sample)}>Review missing risk</button>}
       </>}
     </article>
     {hasDistribution && <ReturnDistributionChart distribution={sample.distribution} avgR={stats.avg_r} busy={busy}/>}
@@ -137,7 +137,7 @@ function GroupedResults({ samples, comparison, dimensions, onComparisonChange, b
 
 export default function LabResultsDesk({
   scope, sampleScopes, samples, setups, setup, onSetupChange, busy, detail,
-  onToggleDetail, comparison, dimensions, onComparisonChange, onTrades, onImport,
+  onToggleDetail, comparison, dimensions, onComparisonChange, onTrades, onRiskReview, onImport,
   palette, mode, clockName, filters, revision,
 }) {
   const sources = sampleScopes.map((scope, index) => ({ scope, sample: samples[index] }));
@@ -147,6 +147,10 @@ export default function LabResultsDesk({
       scope={scope} samples={available} palette={palette} mode={mode} busy={busy}
       clockName={clockName} onTrades={onTrades} onImport={onImport}
       onReplay={() => navigateTo("/backtesting")}
+      action={<Button className="lab-advanced-toggle" onClick={onToggleDetail} aria-expanded={detail}
+        aria-controls={detail ? "lab-breakdown" : undefined}>
+        {detail ? "Hide advanced metrics" : "Advanced metrics"} <ArrowUpRight size={14} aria-hidden="true"/>
+      </Button>}
     />
     <KeyMetrics sources={sources}/>
     <div className="lab-results-actions">
@@ -154,19 +158,15 @@ export default function LabResultsDesk({
         <summary>What does R mean?</summary>
         <p>R measures a result against the original trade risk. +1R is a gain equal to the amount risked. R metrics use closed trades with recorded risk.</p>
       </details>
-      <Button className="lab-advanced-toggle" onClick={onToggleDetail} aria-expanded={detail}
-        aria-controls={detail ? "lab-breakdown" : undefined}>
-        {detail ? "Hide advanced metrics" : "Advanced metrics"} <ArrowUpRight size={14} aria-hidden="true"/>
-      </Button>
     </div>
     {filters && available.some((sample) => sample.stats?.trades > 0) &&
-      <LabMonteCarlo scope={scope} samples={available} filters={filters} revision={revision} onTrades={onTrades}/>}
+      <LabMonteCarlo scope={scope} samples={available} filters={filters} revision={revision} onRiskReview={onRiskReview}/>}
     {detail && <section id="lab-breakdown" className="lab-breakdown-desk" aria-labelledby="lab-breakdown-title">
       <header className="lab-results-heading">
         <h2 id="lab-breakdown-title">Performance breakdown</h2>
       </header>
       {available.map((sample) => <DetailedSample key={sample.sample}
-        sample={sample} busy={busy} onTrades={onTrades}/>)}
+        sample={sample} busy={busy} onRiskReview={onRiskReview}/>)}
       <GroupedResults samples={available} comparison={comparison} dimensions={dimensions} onComparisonChange={onComparisonChange} busy={busy}/>
     </section>}
     <Strategies sources={sources} setups={setups} setup={setup} onSetupChange={onSetupChange}/>

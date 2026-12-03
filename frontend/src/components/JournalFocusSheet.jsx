@@ -45,6 +45,8 @@ export default function JournalFocusSheet({
   busy,
   autoSaving,
   dirty,
+  saveFeedback,
+  saveBlocked,
   dictationNode,
 }) {
   const [mode, setMode] = useState(initialMode);
@@ -62,7 +64,21 @@ export default function JournalFocusSheet({
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const frame = requestAnimationFrame(() => {
+      if (initialMode === 'write' && initialScope !== 'all' && singleTextareaRef.current) {
+        singleTextareaRef.current.focus();
+      } else {
+        sheetRef.current?.focus();
+      }
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open, initialMode, initialScope]);
 
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -71,24 +87,13 @@ export default function JournalFocusSheet({
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (!busy && !autoSaving) onSave();
+        if (!busy && !autoSaving && !saveBlocked) onSave();
       }
     };
     window.addEventListener('keydown', onKeyDown);
 
-    requestAnimationFrame(() => {
-      if (initialMode === 'write' && initialScope !== 'all' && singleTextareaRef.current) {
-        singleTextareaRef.current.focus();
-      } else {
-        sheetRef.current?.focus();
-      }
-    });
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, busy, autoSaving, onClose, onSave, initialMode, initialScope]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, busy, autoSaving, saveBlocked, onClose, onSave]);
 
   const stats = useMemo(() => {
     const visibleText = scope === 'all'
@@ -301,10 +306,13 @@ export default function JournalFocusSheet({
         </div>
 
         <footer className="pj-focus-footer">
+          {saveFeedback && <div className="pj-focus-save-feedback">{saveFeedback}</div>}
           <div className="pj-focus-stats">
             <span className="pt-save-state" role="status">
               {autoSaving
                 ? 'Auto-saving…'
+              : saveFeedback
+                ? 'Save needs attention'
                 : dirty
                   ? 'Unsaved changes'
                   : entry.updated_at
@@ -325,7 +333,7 @@ export default function JournalFocusSheet({
             <button
               type="button"
               className="pt-btn pt-btn-dark"
-              disabled={busy || autoSaving}
+              disabled={busy || autoSaving || saveBlocked}
               onClick={onSave}
             >
               <Save size={15} aria-hidden="true" />

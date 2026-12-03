@@ -100,9 +100,10 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
    setChartWorkspace(state=>({...state,activeChartId:'primary',charts:state.charts.map((pane,index)=>{
     if(index<paneCount||index>=count)return pane;
     const own=saved['layout_'+pane.id];
-    if(own?.symbol&&active.sample.markets[own.symbol])return {...pane,...own};
+    const drawingRevision=saved.drawing_revisions?.[pane.id];
+    if(own?.symbol&&active.sample.markets[own.symbol])return {...pane,...own,drawingRevision};
     const {drawings,priceScale,viewport,symbol,...inherited}=saved.layout||{};
-    return {...pane,...inherited,drawings:pane.drawings||{}};
+    return {...pane,...inherited,drawings:own?.drawings||pane.drawings||{},drawingRevision};
    })}));
    setPaneCount(count);
    for(const chart of Object.values(chartInstances.current))chart?.renderer.setExternalCrosshair(null);
@@ -140,6 +141,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
    ['secondary',data.layout_secondary,available.includes('ES')?'ES':data.session.root],
    ['tertiary',data.layout_tertiary,available.find(symbol=>symbol!==data.session.root&&symbol!==data.layout_secondary?.symbol)],
   ].map(([id,layout,fallback])=>({...layout,id,
+   drawingRevision:data.drawing_revisions?.[id],
    symbol:available.includes(layout?.symbol)?layout.symbol:fallback||data.session.root,
    timeframe:layout?.timeframe||'1',
   }));
@@ -226,17 +228,24 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  if(active){
   const closeFrame=active.projection.frames[cursor-active.session.spec.start_cursor];
   const replayTime=active.sample.markets[active.session.root].bars[cursor].time+60000;
-  const tradingPane=chartWorkspace.charts.slice(0,paneCount).find(pane=>pane.symbol===active.session.root)?.id;
+  const visiblePanes=chartWorkspace.charts.slice(0,paneCount);
+  const selectedPane=visiblePanes.find(pane=>pane.id===chartWorkspace.activeChartId);
+  const tradingPane=selectedPane?.symbol===active.session.root?selectedPane.id:visiblePanes.find(pane=>pane.symbol===active.session.root)?.id;
+  const selectPane=id=>setChartWorkspace(state=>state.activeChartId===id?state:{...state,activeChartId:id});
   const common={tradingPane,closeTicket,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,session:active.session,projection:active.projection,cursor,onCursor:(at,manual)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at)}},onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
   return <>{opening&&loading}<div className={`backtesting-workspace bt-layout${zenMode?' bt-zen':''}`} inert={opening||undefined} style={opening?{position:"fixed",inset:0,visibility:"hidden"}:undefined}>
    <div className="bt-shared-toolbar" ref={setToolbarHost}/>
+   {twoCharts&&<SlidingSelection className="bt-mobile-charts" value={chartWorkspace.activeChartId} role="group" aria-label="Show chart">
+    {visiblePanes.map((pane,index)=><button key={pane.id} type="button" data-slide-value={pane.id} aria-label={`${pane.symbol} chart ${index+1}`}
+      aria-pressed={chartWorkspace.activeChartId===pane.id} onClick={()=>selectPane(pane.id)}>{pane.symbol} · {index+1}</button>)}
+   </SlidingSelection>}
    <div className="bt-workspace-body"><div ref={splitHost} className={`bt-panes${twoCharts?' bt-panes-split':''}${paneCount===3?' bt-panes-three':''}`} style={{'--bt-split-ratio':(paneCount===3?threeWidth:splitPercent)/100,'--bt-row-ratio':threeHeight/100}}>
     {twoCharts&&<ChartDivider host={splitHost} label="Resize split charts" orientation="vertical"
       value={paneCount===3?threeWidth:splitPercent} reset={paneCount===3?64:50}
       onResize={paneCount===3?setThreeWidth:setSplitPercent}/>}
     {paneCount===3&&<ChartDivider host={splitHost} label="Resize right charts" orientation="horizontal"
       value={threeHeight} reset={50} onResize={setThreeHeight}/>}
-    {chartWorkspace.charts.slice(0,paneCount).map(pane=><BacktestingChart {...common} key={active.session.id+pane.id} paneId={pane.id} paneState={pane} selected={chartWorkspace.activeChartId===pane.id} onSelect={()=>setChartWorkspace(state=>state.activeChartId===pane.id?state:{...state,activeChartId:pane.id})} secondary={pane.id!=='primary'} layout={pane} registerLayoutSave={fn=>{layoutSavers.current[pane.id]=fn}} saveOtherLayout={()=>Promise.all(Object.entries(layoutSavers.current).filter(([id])=>id!==pane.id).map(([,save])=>save?.()))}/>)}
+    {visiblePanes.map(pane=><BacktestingChart {...common} key={active.session.id+pane.id} paneId={pane.id} paneState={pane} selected={chartWorkspace.activeChartId===pane.id} onSelect={()=>selectPane(pane.id)} comparisonMarket={selectedPane?.symbol!==active.session.root} secondary={pane.id!=='primary'} layout={pane} registerLayoutSave={fn=>{layoutSavers.current[pane.id]=fn}} saveOtherLayout={()=>Promise.all(Object.entries(layoutSavers.current).filter(([id])=>id!==pane.id).map(([,save])=>save?.()))}/>)}
    </div>
    {newsOpen&&<ReplayEconomicCalendar day={clockParts(replayTime,'America/New_York').day} replayTime={replayTime} onClose={closeNews}/>}
    </div>

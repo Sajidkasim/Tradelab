@@ -255,10 +255,16 @@ def mount(app, config, workspace, check_write, db):
             return daily_journal.entries(db(request, member))
 
     @app.get("/api/journal/summary")
-    def list_journal_summary(request: Request, member=Depends(workspace)):
+    def list_journal_summary(
+        request: Request,
+        month: str | None = Query(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+        q: str = Query(default='', max_length=200),
+        filter: Literal['all', 'win', 'loss', 'plan_no', 'trades'] = 'all',
+        member=Depends(workspace),
+    ):
         journal_preview()
         with app.state.workspaces.workspace_lock(member["key"]):
-            return daily_journal.entries_summary(db(request, member))
+            return daily_journal.entries_summary(db(request, member), month, q.strip(), filter)
 
     @app.get("/api/journal/equity")
     def journal_equity(
@@ -512,9 +518,10 @@ def mount(app, config, workspace, check_write, db):
     def restore_journal_entry(archive_id: str, request: Request, member=Depends(workspace)):
         journal_preview()
         with app.state.workspaces.workspace_lock(member["key"]):
-            result = daily_journal.restore_entry(db(request, member), archive_id)
+            database = db(request, member)
+            result = daily_journal.restore_entry(database, archive_id)
             app.state.workspaces.bump(member["key"])
-            return daily_journal.with_day_result(db(request, member), result)
+            return daily_journal.entry(database, result['day'])
 
     @app.get("/api/journal/{day}")
     def read_journal_day(day: date, request: Request, member=Depends(workspace)):
@@ -526,12 +533,21 @@ def mount(app, config, workspace, check_write, db):
     def save_journal(day: date, payload: DailyEntry, request: Request, member=Depends(workspace)):
         journal_preview()
         with app.state.workspaces.workspace_lock(member["key"]):
-            values = payload.model_dump(exclude_unset=True)
+            values = payload.model_dump(exclude_unset=True, exclude={'expected_versions', 'previously_saved'})
             if values.get("trades") is None:
                 values.pop("trades", None)
+            database = db(request, member)
+            day_key = day.isoformat()
+            if payload.expected_versions is not None:
+                conflicts = daily_journal.conflicting_fields(
+                    database, day_key, values, payload.expected_versions, payload.previously_saved)
+                if conflicts:
+                    raise HTTPException(409, detail={
+                        'message': 'Some of your edits overlap with a newer saved version.',
+                        'fields': conflicts, 'entry': daily_journal.entry(database, day_key),
+                    })
             try:
-                database = db(request, member)
-                result = daily_journal.save_day(database, day.isoformat(), values)
+                result = daily_journal.save_day(database, day_key, values)
                 compound_edge.journal_saved(database, day, result)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None

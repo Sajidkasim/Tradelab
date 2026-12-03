@@ -1,6 +1,9 @@
 """Private daily Journal notes/cards; saving alone never creates Lab trades."""
+from collections import defaultdict
 from datetime import datetime, timezone
+from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -9,36 +12,84 @@ import warnings
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from core.models import BACKTEST_SOURCES
 from . import custom_trade_fields
 from .journal_replay import KEY as REPLAY_IMPORTS_KEY
 
 PREFIX = 'primus_daily_entry:'
 MAX_UPLOAD = 8 * 1024 * 1024
 MAX_IMAGES = 6
+EDITABLE_DEFAULTS = {'plan': '', 'notes': '', 'lesson': '', 'mindset': 'Not set',
+                     'plan_followed': None, 'no_trade_plan': False, 'traded_today': None, 'trades': []}
+
+
+def _stored_entry(database, day):
+    stored = database.get_setting(PREFIX + day, {})
+    return {**EDITABLE_DEFAULTS, 'day': day, 'images': [], 'updated_at': None,
+            **(stored if not stored.get('deleted_at') else {})}
+
+
+def field_versions(row):
+    """Hash editable stored values so unrelated saves can merge without copying old drafts."""
+    return {key: sha256(json.dumps(row.get(key, default), sort_keys=True).encode()).hexdigest()
+            for key, default in EDITABLE_DEFAULTS.items()}
+
+
+def conflicting_fields(database, day, values, expected, was_saved):
+    row = _stored_entry(database, day)
+    if was_saved and row['updated_at'] is None:
+        return list(values)
+    versions = field_versions(row)
+    return [key for key, value in values.items()
+            if expected.get(key) != versions[key] and value != row[key]]
+
+
+def _raw_entries(database, month=None):
+    return [row for row in database.settings_with_prefix(PREFIX + (month or '')).values()
+            if isinstance(row, dict) and row.get('day') and not row.get('deleted_at')]
+
+
+def _counting_days(rows):
+    """Keep legacy cross-day links readable, counting the first Journal day only."""
+    days = {}
+    for row in rows:
+        day = row['day']
+        for card in row.get('trades', []):
+            if linked := card.get('lab_trade_id'):
+                linked = int(linked)
+                days[linked] = min(day, days.get(linked, day))
+    return days
+
+
+def _entry_response(database, row):
+    days = _counting_days(_raw_entries(database)) if any(
+        card.get('lab_trade_id') for card in row['trades']) else {}
+    return {**with_day_result(database, row, counting_days=days), 'field_versions': field_versions(row)}
 
 
 def entry(database, day):
-    stored = database.get_setting(PREFIX + day, {})
-    if stored.get('deleted_at'):
-        stored = {}
-    return with_day_result(database, {'day': day, 'plan': '', 'notes': '', 'lesson': '', 'mindset': 'Not set',
-            'images': [], 'trades': [], 'updated_at': None, 'plan_followed': None, 'traded_today': None, **stored})
+    return _entry_response(database, _stored_entry(database, day))
 
 
 def save(database, day, values):
-    result = {**entry(database, day), **values, 'day': day,
+    result = {**_stored_entry(database, day), **values, 'day': day,
               'updated_at': datetime.now(timezone.utc).isoformat()}
     result.pop('day_result', None)
     result.pop('trade_results', None)
     database.set_setting(PREFIX + day, result)
-    return with_day_result(database, result)
+    return _entry_response(database, result)
 
 
-def entries(database):
-    raw_rows = [
-        row for row in database.settings_with_prefix(PREFIX).values()
-        if isinstance(row, dict) and row.get('day') and not row.get('deleted_at')
-    ]
+def entries(database, month=None, query='', entry_filter='all'):
+    raw_rows = _raw_entries(database, month)
+    linked_in_view = any(card.get('lab_trade_id') for row in raw_rows for card in row.get('trades', []))
+    counting_days = _counting_days(_raw_entries(database) if month else raw_rows) if linked_in_view else {}
+    if query:
+        raw_rows = [row for row in raw_rows if _matches_query(row, query)]
+    if entry_filter == 'trades':
+        raw_rows = [row for row in raw_rows if row.get('trades')]
+    elif entry_filter == 'plan_no':
+        raw_rows = [row for row in raw_rows if row.get('plan_followed') in ('No', 'Partly')]
     raw_rows.sort(key=lambda row: row['day'], reverse=True)
     if not raw_rows:
         return []
@@ -46,7 +97,19 @@ def entries(database):
     replay_ids = database.get_setting(REPLAY_IMPORTS_KEY, {}) if has_replays else {}
     linked_ids = {card.get('lab_trade_id') for row in raw_rows for card in row.get('trades', []) if card.get('lab_trade_id')}
     trades_by_id = database.get_trades_by_ids(linked_ids) if linked_ids else {}
-    return [with_day_result(database, row, replay_ids=replay_ids, trades_by_id=trades_by_id) for row in raw_rows]
+    result = [with_day_result(database, row, replay_ids=replay_ids, trades_by_id=trades_by_id,
+                              counting_days=counting_days) for row in raw_rows]
+    if entry_filter in ('win', 'loss'):
+        active, _ = _scope_accounts(database.accounts())
+        active_ids = {account.id for account in active}
+        result = [row for row in result if outcome(_scoped_day_pnl(row, active_ids, True, require_complete=True)[0]) == entry_filter]
+    return result
+
+
+def _matches_query(row, query):
+    text = [row.get(key) for key in ('day', 'plan', 'notes', 'lesson', 'mindset')]
+    text.extend(card.get(key) for card in row.get('trades', []) for key in ('symbol', 'strategy', 'notes', 'level'))
+    return query in ' '.join(part for part in text if isinstance(part, str)).casefold()
 
 
 def card_accounts(card):
@@ -54,11 +117,12 @@ def card_accounts(card):
     return card.get('account_ids', []) or ([card['account_id']] if card.get('account_id') is not None else [])
 
 
-def with_day_result(database, row, *, replay_ids=None, trades_by_id=None):
+def with_day_result(database, row, *, replay_ids=None, trades_by_id=None, counting_days=None):
     """Journal-only totals computed in pure Python; missing results never imply zero."""
     trades = []
     amounts = []
     trade_results = []
+    excluded_trade_ids = []
     seen = set()
     row_trades = row.get('trades', [])
     if replay_ids is None:
@@ -69,13 +133,19 @@ def with_day_result(database, row, *, replay_ids=None, trades_by_id=None):
     for card in row_trades:
         if card.get('replay_id') and card['replay_id'] not in replay_ids:
             card = {**card, 'replay_id': None}
-        linked = card.get('lab_trade_id')
-        trade = trades_by_id.get(int(linked)) if linked else None
+        linked = int(card['lab_trade_id']) if card.get('lab_trade_id') else None
+        trade = trades_by_id.get(linked)
         if trade is not None:
             card = {**card, 'custom_fields': custom_trade_fields.values(trade.tags, trade.custom_metadata)}
         trades.append(card)
-        if linked and linked in seen:
-            continue  # Two cards linked to one Lab trade are one financial result.
+        if card.get('source') == 'backtest' or (trade and trade.source in BACKTEST_SOURCES):
+            excluded_trade_ids.append(card['id'])
+            continue
+        if linked and (counting_days or {}).get(linked, row['day']) != row['day']:
+            excluded_trade_ids.append(card['id'])
+            continue
+        if linked in seen:
+            continue
         if linked:
             seen.add(linked)
         net = trade.net_pnl if trade is not None else card.get('net_pnl')
@@ -89,7 +159,7 @@ def with_day_result(database, row, *, replay_ids=None, trades_by_id=None):
     total = None
     if amounts and len(recorded) == len(amounts):
         total = round(sum(recorded), 10)
-    return {**row, 'trades': trades, 'trade_results': trade_results, 'day_result': {'net_pnl': total, 'outcome': outcome(total),
+    return {**row, 'trades': trades, 'trade_results': trade_results, 'excluded_trade_ids': excluded_trade_ids, 'day_result': {'net_pnl': total, 'outcome': outcome(total),
                                  'recorded_trades': len(recorded), 'total_trades': len(amounts)}}
 
 
@@ -140,9 +210,9 @@ def add_image(database, config, member, day, content, trade_id="", storage=None)
 
 
 def save_day(database, day, values):
-    previous = entry(database, day)
     incoming = values.get('trades')
     if incoming is not None:
+        previous = _stored_entry(database, day)
         ids = [t['id'] for t in incoming]
         if len(set(ids)) != len(ids):
             raise ValueError('Each journal trade needs its own reference.')
@@ -209,7 +279,6 @@ def outcome(net):
 
 def trade_snapshot(database, trade_id):
     from . import journal_preferences
-    from core.models import BACKTEST_SOURCES
     from core import edge
     trade = database.get_trade(trade_id)
     if trade is None:
@@ -234,6 +303,10 @@ def link_trade(database, day, record_id, trade_id):
         raise ValueError('Save this journal trade first.')
     if trade_id is not None and database.get_trade(trade_id) is None:
         raise ValueError('Choose a trade from your own Strategy Lab.')
+    if trade_id is not None and card.get('lab_trade_id') != trade_id:
+        other_day = _counting_days(_raw_entries(database)).get(trade_id)
+        if other_day and other_day != day:
+            raise ValueError(f'This Lab trade is already linked on {other_day}. Remove that link before moving it.')
     snapshot = trade_snapshot(database, trade_id) if trade_id is not None else {}
     return save(database, day, {'trades': [{**t, **snapshot, 'lab_trade_id': trade_id} if t['id'] == record_id else t for t in current['trades']]})
 
@@ -324,33 +397,29 @@ def save_account_presets(database, presets):
     return cleaned
 
 
-def entries_summary(database):
+def entry_summary(row):
+    trades = row.get('trades') or []
+    snippet = (row.get('lesson') or row.get('notes') or row.get('plan') or '').strip()
+    return {
+        'day': row['day'],
+        'updated_at': row.get('updated_at'),
+        'plan_followed': row.get('plan_followed'),
+        'traded_today': row.get('traded_today'),
+        'no_trade_plan': bool(row.get('no_trade_plan')),
+        'mindset': row.get('mindset') or 'Not set',
+        'day_result': row.get('day_result'),
+        'trade_results': row.get('trade_results') or [],
+        'trade_count': len(trades),
+        'image_count': len(row.get('images') or []),
+        'symbols': list(dict.fromkeys(t['symbol'] for t in trades if t.get('symbol'))),
+        'strategies': list(dict.fromkeys(t['strategy'] for t in trades if t.get('strategy'))),
+        'preview': snippet if len(snippet) <= 160 else snippet[:157] + '…',
+    }
+
+
+def entries_summary(database, month=None, query='', entry_filter='all'):
     """Compact index of all saved Journal days for fast calendar, search and analytics."""
-    full = entries(database)
-    out = []
-    for row in full:
-        trades = row.get('trades') or []
-        symbols = list(dict.fromkeys(t.get('symbol') for t in trades if t.get('symbol')))
-        strategies = list(dict.fromkeys(t.get('strategy') for t in trades if t.get('strategy')))
-        snippet = (row.get('lesson') or row.get('notes') or row.get('plan') or '').strip()
-        if len(snippet) > 160:
-            snippet = snippet[:157] + '…'
-        out.append({
-            'day': row['day'],
-            'updated_at': row.get('updated_at'),
-            'plan_followed': row.get('plan_followed'),
-            'traded_today': row.get('traded_today'),
-            'no_trade_plan': bool(row.get('no_trade_plan')),
-            'mindset': row.get('mindset') or 'Not set',
-            'day_result': row.get('day_result'),
-            'trade_results': row.get('trade_results') or [],
-            'trade_count': len(trades),
-            'image_count': len(row.get('images') or []),
-            'symbols': symbols,
-            'strategies': strategies,
-            'preview': snippet,
-        })
-    return out
+    return [entry_summary(row) for row in entries(database, month, query.casefold(), entry_filter)]
 
 
 def _scope_accounts(accounts, scope='active', account_id=None):
@@ -373,21 +442,19 @@ def _scope_accounts(accounts, scope='active', account_id=None):
     return [a for a in accounts if (a.status or 'active') == 'active'], True
 
 
-def _scoped_day_pnl(row, target_ids, include_unassigned):
+def _scoped_day_pnl(row, target_ids, include_unassigned, *, require_complete=False):
     results = row.get('trade_results') or []
     recorded = []
     split_estimated = False
     for res in results:
+        ids = card_accounts(res)
+        matched = [aid for aid in ids if aid in target_ids]
+        if not matched and (ids or not include_unassigned):
+            continue
         net = res.get('net_pnl')
         if net is None:
-            continue
-        ids = card_accounts(res)
-        if not ids:
-            if include_unassigned:
-                recorded.append(float(net))
-            continue
-        matched = [aid for aid in ids if aid in target_ids]
-        if not matched:
+            if require_complete:
+                return None, split_estimated
             continue
         if len(matched) == len(ids):
             recorded.append(float(net))
@@ -408,8 +475,13 @@ def equity_and_insights(database, scope='active', account_id=None):
     target_ids = {a.id for a in selected_accounts}
     starting = round(sum(float(a.starting_balance or 0.0) for a in selected_accounts), 2)
     rows = entries(database)
+    capital_by_day = defaultdict(float)
+    for account in selected_accounts:
+        if account.activated_on:
+            capital_by_day[account.activated_on] += float(account.starting_balance or 0.0)
+    opening = round(starting - sum(capital_by_day.values()), 2)
 
-    day_points = []
+    day_points = {}
     split_estimated = False
     plan_stats = {k: {'days': 0, 'pnl_days': 0, 'wins': 0, 'net_pnl': 0.0} for k in ('Yes', 'Partly', 'No')}
     mindset_stats = {k: {'days': 0, 'pnl_days': 0, 'wins': 0, 'net_pnl': 0.0} for k in ('Focused', 'Patient', 'Distracted', 'Frustrated')}
@@ -421,7 +493,7 @@ def equity_and_insights(database, scope='active', account_id=None):
         if was_split:
             split_estimated = True
         if pnl is not None:
-            day_points.append({'day': row['day'], 'pnl': pnl})
+            day_points[row['day']] = pnl
             wd = weekday_names[datetime.strptime(row['day'], '%Y-%m-%d').weekday()]
             if wd in weekday_stats:
                 weekday_stats[wd]['days'] += 1
@@ -445,13 +517,18 @@ def equity_and_insights(database, scope='active', account_id=None):
                     mindset_stats[ms]['wins'] += 1
                 mindset_stats[ms]['net_pnl'] = round(mindset_stats[ms]['net_pnl'] + pnl, 2)
 
-    balance = starting
+    balance = opening
     series = []
-    for pt in day_points:
-        balance = round(balance + pt['pnl'], 2)
-        series.append({'day': pt['day'], 'pnl': pt['pnl'], 'balance': balance})
+    monthly_pnl = defaultdict(float)
+    for day in sorted(day_points.keys() | capital_by_day.keys()):
+        pnl = day_points.get(day)
+        if pnl is not None:
+            monthly_pnl[day[:7]] = round(monthly_pnl[day[:7]] + pnl, 2)
+        capital = round(capital_by_day.get(day, 0.0), 2)
+        balance = round(balance + (pnl or 0.0) + capital, 2)
+        series.append({'day': day, 'pnl': pnl, 'balance': balance, **({'capital': capital} if capital else {})})
 
-    net = round(balance - starting, 2)
+    net = round(sum(day_points.values()), 2)
     return_pct = round((net / starting) * 100, 2) if starting > 0 else None
 
     fees = round(sum(float(getattr(a, 'fee_paid', 0.0) or 0.0) for a in accounts), 2)
@@ -461,8 +538,11 @@ def equity_and_insights(database, scope='active', account_id=None):
         'scope': scope,
         'account_id': account_id,
         'starting_balance': starting,
+        'opening_balance': opening,
         'current_balance': balance,
+        'journal_days': len(rows),
         'net_pnl': net,
+        'monthly_pnl': dict(monthly_pnl),
         'return_pct': return_pct,
         'split_estimated': split_estimated,
         'series': series,

@@ -2,6 +2,13 @@ import {replayFrames} from '../src/replayFrames.js';
 import {test,expect} from '@playwright/test';
 import {existsSync} from 'node:fs';
 test.skip(!existsSync(new URL('../../data/private/backtesting-preview.json',import.meta.url)),'Prepare local Databento sample first.');
+
+async function closeFullPosition(page) {
+ await page.locator('.bt-position-strip').getByRole('button', {name: 'Close', exact: true}).click();
+ const ticket = page.getByRole('dialog', {name: 'Close position', exact: true});
+ await ticket.getByRole('button', {name: 'Close full position', exact: true}).click();
+ await expect(ticket).not.toBeVisible();
+}
 test.beforeEach(async({page})=>{
  const identity=await (await page.request.get('http://127.0.0.1:8119/api/session')).json();
  const reset=await page.request.put('http://127.0.0.1:8119/api/backtesting/chart-defaults',{headers:{'X-Primus-CSRF':identity.csrf,Origin:'http://127.0.0.1:8119'},data:{layout:{}}});expect(reset.status()).toBe(200);
@@ -47,9 +54,9 @@ test('create, replay, scale out of two contracts, place/cancel a limit and resum
  await expect(ledger).toContainText('No closed trades yet');
  await ledger.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('Long 2 NQ');
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 2 NQ');
  await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
- await expect(page.locator('[data-pane-id="secondary"]')).toContainText('Comparison');
+ await expect(page.locator('[data-pane-id="secondary"]').getByTitle('Comparison chart', {exact:true})).toBeVisible();
  await expect(page.getByLabel('Position on chart',{exact:true})).toHaveCount(1);
  await expect(page.locator('[data-pane-id="secondary"] .bt-ticket-layer')).toHaveCount(0);
  await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
@@ -70,12 +77,10 @@ test('create, replay, scale out of two contracts, place/cancel a limit and resum
  await close.getByRole('button',{name:'Take partial',exact:true}).click();
  await expect(close).not.toBeVisible();
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
- await page.getByRole('button',{name:'Close position',exact:true}).click();
- await close.getByRole('button',{name:'Close full position',exact:true}).click();
- await expect(close).not.toBeVisible();
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
+ await closeFullPosition(page);
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('No open position');
+ await expect(page.locator('.bt-position-strip')).toHaveCount(0);
  await page.getByRole('button',{name:'Orders and trade history',exact:true}).click();
  await expect(ledger.locator('.bt-trade-ledger article')).toHaveCount(1);
  await expect(ledger.locator('.bt-trade-ledger')).toContainText('Buy 2 NQ');
@@ -88,7 +93,7 @@ test('create, replay, scale out of two contracts, place/cancel a limit and resum
  await ticket.getByRole('button',{name:'Place sell limit',exact:true}).click();
  await expect(page.locator('.bt-position-strip')).toContainText('SELL 2 NQ');
  await page.getByRole('button',{name:'Cancel order',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('No open position');
+ await expect(page.locator('.bt-position-strip')).toHaveCount(0);
  const before=writes;
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
@@ -104,7 +109,7 @@ test('create, replay, scale out of two contracts, place/cancel a limit and resum
  await page.getByRole('link',{name:'Back to sessions',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Your practice desk.',exact:true})).toBeVisible();
  const card=page.locator('.bt-session-card').filter({hasText:'Morning practice'});
- await expect(card).toContainText('Starting capital $10,000.00');
+ await expect(card).toContainText('Start $10,000.00');
  let releaseResume;
  const resumeGate = new Promise(resolve => { releaseResume = resolve });
  const resumeURL = '**/api/backtesting/sessions/*';
@@ -219,7 +224,7 @@ test('daily charts and chart layouts survive save/reload and closed trades can b
  await page.screenshot({path:testInfo.outputPath('daily-history.png')});
  await page.getByRole('button',{name:'Buy',exact:true}).click();
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await page.getByRole('button',{name:'Close position',exact:true}).click();
+ await closeFullPosition(page);
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
  await page.getByRole('button',{name:'Orders and trade history',exact:true}).click();
  await page.getByRole('button',{name:'Send to Lab / Journal',exact:true}).click();
@@ -260,7 +265,7 @@ test('chart clocks, speed slider and saved session jump work without replay data
  await expect(page.getByRole('combobox',{name:'Chart timezone',exact:true})).toContainText('London');
  await page.getByRole('combobox',{name:'Chart timezone',exact:true}).click();
  await page.getByRole('option',{name:'UTC',exact:true}).click();
- await expect(clock).toContainText('(UTC+0)'); await page.getByRole('combobox',{name:'Chart timezone',exact:true}).click(); await page.getByRole('option',{name:'New York',exact:true}).click();
+ await expect(clock).toContainText('(UTC)'); await page.getByRole('combobox',{name:'Chart timezone',exact:true}).click(); await page.getByRole('option',{name:'New York',exact:true}).click();
  await expect(clock).toContainText('(UTC-5)');
  await page.screenshot({path:testInfo.outputPath('clock-speed-jump.png')});
 });
@@ -274,7 +279,7 @@ test('two charts share replay time and retain layouts without a Journal button',
  await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
  await expect(page.locator('.replay-chart')).toHaveCount(2);
  await expect(page.getByRole('status',{name:'Chart status',exact:true}).last()).toHaveText('Chart ready',{timeout:15000});
- await expect(page.getByRole('button',{name:'ES · 4h',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:/^ES · 4h/})).toBeVisible();
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
  expect(await page.getByLabel('Replay time',{exact:true}).first().getAttribute('datetime')).toBe(await page.getByLabel('Replay time',{exact:true}).last().getAttribute('datetime'));
  await expect(page.getByRole('button',{name:'Backtesting journal',exact:true})).toHaveCount(0);
@@ -327,7 +332,7 @@ test('backtesting setup dropdowns read the private Lab catalogue and retain all 
   await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
   await page.getByRole('button',{name:'Buy',exact:true}).click();
   await page.getByRole('button',{name:'Next candle',exact:true}).click();
-  await page.getByRole('button',{name:'Close position',exact:true}).click();
+  await closeFullPosition(page);
   await page.getByRole('button',{name:'Next candle',exact:true}).click();
   await page.getByRole('button',{name:'Orders and trade history',exact:true}).click();
   await page.getByRole('button',{name:'Send to Lab / Journal',exact:true}).click();
@@ -361,23 +366,23 @@ test('an open position continues into the next day without resetting the chart a
  await page.getByRole('button',{name:'Buy',exact:true}).click();
  await expect(page.locator('.bt-position-strip')).toContainText('BUY 1 NQ');
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
  let boundaryRequests=0;page.on('request',r=>{if(r.url().endsWith('/continue'))boundaryRequests++});
  await page.getByRole('button',{name:'Play replay',exact:true}).click();
  await expect(page.getByRole('button',{name:'Backtesting journal',exact:true})).toHaveCount(0);
  await expect(page.getByLabel('Replay time',{exact:true})).toHaveAttribute('datetime',/2010-06-08/);
  await page.getByRole('button',{name:'Pause replay',exact:true}).click();
  expect(boundaryRequests).toBe(0);
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
  await expect(status).toHaveText('Chart ready',{timeout:15000});
  await page.getByRole('button',{name:'Save session',exact:true}).click();
  await expect(page.locator('.bt-save-status')).toHaveText('Saved');
  await page.reload();
  await expect(status).toHaveText('Chart ready',{timeout:15000});
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
- await page.getByRole('button',{name:'Close position',exact:true}).click();
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
+ await closeFullPosition(page);
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('No open position');
+ await expect(page.locator('.bt-position-strip')).toHaveCount(0);
  await page.getByRole('button',{name:'Orders and trade history',exact:true}).click();
  await expect(page.locator('.bt-trade-ledger article')).toHaveCount(1);
  await expect(page.locator('.bt-trade-ledger')).toContainText('close');
@@ -395,7 +400,7 @@ test('delete all drawings confirms once and preserves the simulated position and
  await page.locator('.replay-chart').click({position:{x:650,y:300}});
  await page.getByRole('button',{name:'Buy',exact:true}).click();
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
  await page.getByRole('button',{name:'Save session',exact:true}).click();
  const id=new URL(page.url()).searchParams.get('session');
  const drawingCount=async()=>{const data=await (await page.request.get('http://127.0.0.1:8119/api/backtesting/sessions/'+id)).json();return Object.values(data.layout.drawings||{}).flatMap(x=>x.drawings||[]).length};
@@ -403,11 +408,11 @@ test('delete all drawings confirms once and preserves the simulated position and
  await page.getByRole('button',{name:'Delete all drawings',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'Delete all drawings?',exact:true});
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
  await page.getByRole('button',{name:'Delete all drawings',exact:true}).click();
  await dialog.getByRole('button',{name:'Delete drawings',exact:true}).click();
  await expect.poll(drawingCount).toBe(0);
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
  await expect(page.getByRole('group',{name:'Entry price box',exact:true})).toBeVisible();
 });
 
@@ -469,11 +474,15 @@ for(const side of ['Buy','Sell'])test(`${side} TP and SL labels follow direction
  const target=page.getByRole('button',{name:'Drag target price',exact:true}),stop=page.getByRole('button',{name:'Drag stop price',exact:true});
  const t=await target.boundingBox(),s=await stop.boundingBox();expect(side==='Sell'?t.y>s.y:t.y<s.y).toBe(true);
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
+ await expect(page.getByRole('group',{name:'Entry price box',exact:true})).toBeVisible();
  for(const kind of ['target','stop']){
-  const button=page.getByRole('button',{name:`Drag ${kind} price`,exact:true});const box=await button.boundingBox();
+  const button=page.getByRole('button',{name:`Drag ${kind} price`,exact:true});
+  await expect(button).toBeEnabled();
+  await button.hover();
+  const box=await button.boundingBox();
   const direction=(side==='Sell'?1:-1)*(kind==='target'?1:-1);
-  const amended=page.waitForResponse(r=>r.url().includes('/action')&&r.request().postDataJSON()?.kind==='amend');
-  await page.mouse.move(box.x+35,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+35,box.y+box.height/2+direction*65,{steps:12});await page.mouse.up();
+  const amended=page.waitForResponse(r=>r.url().includes('/action')&&r.request().postDataJSON()?.kind==='amend',{timeout:6000});
+  await page.mouse.down();await page.mouse.move(box.x+box.width/2,box.y+box.height/2+direction*65,{steps:12});await page.mouse.up();
   const response=await amended;expect(response.status()).toBe(200);const reply=await response.json();const position=replayFrames(reply.projection.frames)[reply.session.cursor-reply.session.spec.start_cursor].position;
   expect(position).toBeTruthy();expect((position[kind]-position.entry)*(side==='Buy'?1:-1)*(kind==='target'?1:-1)).toBeGreaterThanOrEqual(kind==='stop'?0:0.25);
  }
@@ -538,7 +547,7 @@ test('order appears before slow acknowledgement; drag keeps replay moving, Escap
  await page.getByRole('button',{name:'Buy',exact:true}).click();
  await expect(page.getByRole('group',{name:'Pending entry price box',exact:true})).toBeVisible({timeout:600});expect(acknowledged).toBe(false);
  await expect(page.getByRole('button',{name:'Next candle',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Next candle',exact:true}).click();
- await expect(page.locator('.bt-position-strip')).toContainText('Long 1 NQ');
+ await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
  let edits=0,previews=0;page.on('request',r=>{if(r.url().includes('ticket-preview'))previews++;if(r.url().endsWith('/action')&&r.postDataJSON().kind==='amend')edits++});
  await page.getByRole('button',{name:'Play replay',exact:true}).click();
  const clock=page.getByLabel('Replay time',{exact:true}),before=await clock.textContent();
@@ -616,10 +625,10 @@ test('one toolbar targets the active pane, retains both charts and restores spli
  }
  await first.locator('.bt-pane-tag').click();
  await page.evaluate(()=>{window.originalCharts=[...document.querySelectorAll('.replay-chart')];window.originalCanvases=[...document.querySelectorAll('.replay-chart canvas')]});
- await page.getByRole('button',{name:'1h',exact:true}).click();await expect(first.locator('.bt-pane-tag')).toHaveText('NQ · 1h');
+ await page.getByRole('button',{name:'1h',exact:true}).click();await expect(first.locator('.bt-pane-tag')).toContainText('NQ · 1h');
  await second.locator('.bt-pane-tag').click();await expect(second).toHaveClass(/is-selected/);
  await expect(page.getByRole('combobox',{name:'Market',exact:true})).toHaveText('ES');
- await page.getByRole('button',{name:'15m',exact:true}).click();await expect(second.locator('.bt-pane-tag')).toHaveText('ES · 15m');await expect(first.locator('.bt-pane-tag')).toHaveText('NQ · 1h');
+ await page.getByRole('button',{name:'15m',exact:true}).click();await expect(second.locator('.bt-pane-tag')).toContainText('ES · 15m');await expect(first.locator('.bt-pane-tag')).toContainText('NQ · 1h');
  await expect(second.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready');
  await page.getByRole('button',{name:'Play replay',exact:true}).click();const clock=first.getByLabel('Replay time',{exact:true}),before=await clock.textContent();
  await first.locator('.bt-pane-tag').click();await expect(page.getByRole('button',{name:'1h',exact:true})).toHaveAttribute('aria-pressed','true');
@@ -629,11 +638,21 @@ test('one toolbar targets the active pane, retains both charts and restores spli
  await second.locator('.bt-pane-tag').click();await page.getByRole('button',{name:'Sync crosshair',exact:true}).click();
  expect(await page.evaluate(()=>window.originalCharts.every((node,i)=>node===document.querySelectorAll('.replay-chart')[i])&&window.originalCanvases.every(node=>node.isConnected))).toBe(true);
  await page.getByRole('button',{name:'Save session',exact:true}).click();await page.reload();
- await expect(second.locator('.bt-pane-tag')).toHaveText('ES · 15m',{timeout:15000});await expect(first.locator('.bt-pane-tag')).toHaveText('NQ · 5m');await expect(second).toHaveClass(/is-selected/);
+ await expect(second.locator('.bt-pane-tag')).toContainText('ES · 15m',{timeout:15000});await expect(first.locator('.bt-pane-tag')).toContainText('NQ · 5m');await expect(second).toHaveClass(/is-selected/);
  await expect(page.getByRole('button',{name:'Sync crosshair',exact:true})).toHaveAttribute('aria-pressed','true');
  await page.screenshot({path:testInfo.outputPath('shared-toolbar-desktop.png')});
  await page.setViewportSize({width:390,height:844});
- const a=await first.boundingBox(),b=await second.boundingBox();expect(b.y).toBeGreaterThan(a.y+a.height);expect(Math.abs(a.height-b.height)).toBeLessThan(2);
+ const charts=page.getByRole('group',{name:'Show chart'});
+ await expect(first.locator('.replay-chart')).toBeHidden();
+ await expect(second.locator('.replay-chart')).toBeVisible();
+ const secondaryHeight=(await second.locator('.replay-chart').boundingBox()).height;
+ expect(secondaryHeight).toBeGreaterThan(350);
+ await expect(page.getByRole('button',{name:'Buy',exact:true})).toBeDisabled();
+ await charts.getByRole('button',{name:'NQ chart 1',exact:true}).click();
+ await expect(first.locator('.replay-chart')).toBeVisible();
+ await expect(second.locator('.replay-chart')).toBeHidden();
+ expect((await first.locator('.replay-chart').boundingBox()).height).toBe(secondaryHeight);
+ await expect(page.getByRole('button',{name:'Buy',exact:true})).toBeEnabled();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:testInfo.outputPath('shared-toolbar-phone.png')});
 });
@@ -717,11 +736,11 @@ test('Sync intervals follows either pane, persists and returns to independent in
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true}).last()).toHaveText('Chart ready',{timeout:15000});
  const sync=page.getByRole('button',{name:'Sync intervals',exact:true}),bar=page.getByRole('group',{name:'Chart timeframe',exact:true});
- await expect(sync).toHaveAttribute('aria-pressed','false');await sync.click();await bar.getByRole('button',{name:'1h',exact:true}).click();await expect(page.getByRole('button',{name:'ES · 1h',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'NQ · 1h',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'ES · 1h',exact:true}).click();await bar.getByRole('button',{name:'15m',exact:true}).click();await expect(page.getByRole('button',{name:'NQ · 15m',exact:true})).toBeVisible();await page.getByRole('button',{name:'Save session',exact:true}).click();
+ await expect(sync).toHaveAttribute('aria-pressed','false');await sync.click();await bar.getByRole('button',{name:'1h',exact:true}).click();await expect(page.getByRole('button',{name:/^ES · 1h/})).toBeVisible();await expect(page.getByRole('button',{name:/^NQ · 1h/})).toBeVisible();
+ await page.getByRole('button',{name:/^ES · 1h/}).click();await bar.getByRole('button',{name:'15m',exact:true}).click();await expect(page.getByRole('button',{name:/^NQ · 15m/})).toBeVisible();await page.getByRole('button',{name:'Save session',exact:true}).click();
  const sid=new URL(page.url()).searchParams.get('session');
  await expect.poll(async()=>{const saved=await (await page.request.get(`http://127.0.0.1:8119/api/backtesting/sessions/${sid}/layouts`)).json();return [saved.layout?.timeframe,saved.layout_secondary?.timeframe,saved.layout?.chartGroup?.syncIntervals]}, {timeout:15000}).toEqual(['15','15',true]);
- await page.reload();await expect(sync).toHaveAttribute('aria-pressed','true',{timeout:15000});await expect(page.getByRole('button',{name:'ES · 15m',exact:true})).toBeVisible();await sync.click();await bar.getByRole('button',{name:'5m',exact:true}).click();await expect(page.getByRole('button',{name:'NQ · 15m',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'ES · 5m',exact:true})).toBeVisible();
+ await page.reload();await expect(sync).toHaveAttribute('aria-pressed','true',{timeout:15000});await expect(page.getByRole('button',{name:/^ES · 15m/})).toBeVisible();await sync.click();await bar.getByRole('button',{name:'5m',exact:true}).click();await expect(page.getByRole('button',{name:/^NQ · 15m/})).toBeVisible();await expect(page.getByRole('button',{name:/^ES · 5m/})).toBeVisible();
 });
 
 test('native zoom limits keep the locked viewport sharp while horizontal paging stays free',async({page})=>{
@@ -807,12 +826,12 @@ test('a stationary zoomed-out viewport stops paging and keeps its saved fraction
 
 });
 
-test('replay chart runs without news controls or background news requests',async({page})=>{
- const requests=[];page.on('request',r=>{if(r.url().includes('/api/replay/news'))requests.push(r.url())});
+test('replay only loads the economic calendar when opened',async({page})=>{
+ const requests=[];page.on('request',r=>{if(r.url().includes('/api/backtesting/economic-calendar'))requests.push(r.url())});
  await page.goto('http://127.0.0.1:8119/backtesting');await page.getByRole('button',{name:'New session',exact:true}).click();
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
- await expect(page.getByRole('button',{name:'Economic news',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Economic news',exact:true})).toBeVisible();
  await expect(page.getByRole('complementary',{name:'Economic news',exact:true})).toHaveCount(0);
  expect(requests).toEqual([]);
 });

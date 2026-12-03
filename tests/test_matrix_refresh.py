@@ -52,6 +52,7 @@ def test_net_liquidity_multi_asset_scores_and_sizing_gate(monkeypatch):
 
     monkeypatch.setattr(refresh_matrix, "observations", fake_obs)
     snapshot = {
+        'calendarAsOf': refresh_matrix.datetime.now(refresh_matrix.timezone.utc).isoformat(),
         "markets": {
             "nq": {"price": 24000.0, "displayPrice": "24,000.00", "change": "+0.80%", "direction": "up", "trend": "bullish", "spark": [23500, 24000]},
             "dxy": {"price": 101.2, "displayPrice": "101.20", "change": "-0.30%", "direction": "down", "trend": "bearish", "spark": [102.0, 101.2]},
@@ -99,6 +100,39 @@ def test_calendar_surprise_and_nq_impact_tagging():
     cool_cpi = refresh_matrix._tag_calendar_event({"date": "2026-11-12", "event": "US Core CPI YoY", "actual": "2.6%", "estimate": "2.9%"})
     assert cool_cpi["surprise"] == "miss"
     assert cool_cpi["nqImpact"] == "bullish"
+
+
+def test_calendar_primary_timeout_uses_official_sources_across_months(monkeypatch):
+    from datetime import date
+    from webapp import economic_calendar
+
+    def timeout(*args, **kwargs):
+        raise refresh_matrix.requests.Timeout('test timeout')
+
+    calls = []
+
+    def official(month):
+        calls.append(month)
+        return {'sources': [{'available': True}], 'events': [] if month.month == 11 else [{
+            'scheduled_at': '2026-12-04T08:30:00-05:00', 'name': 'US jobs report', 'source': 'BLS',
+        }]}
+
+    monkeypatch.setenv('MATRIX_FMP_API_KEY', 'fixture')
+    monkeypatch.setattr(refresh_matrix.requests, 'get', timeout)
+    monkeypatch.setattr(economic_calendar, 'monthly_schedule', official)
+    rows, status = refresh_matrix.economic_calendar(date(2026, 11, 29))
+    assert calls == [date(2026, 11, 1), date(2026, 12, 1)]
+    assert status == 'current' and rows[0]['tier1'] is True
+
+
+def test_failed_calendar_refresh_preserves_its_last_success_and_changes_sizing(monkeypatch):
+    monkeypatch.setattr(refresh_matrix, 'economic_calendar', lambda: (None, 'unavailable'))
+    stamp = '2026-11-25T17:48:35+00:00'
+    snapshot = {'asOf': stamp, 'calendarAsOf': stamp, 'calendar': [], 'calendarStatus': 'current'}
+    assert refresh_matrix.refresh_snapshot(snapshot, source='calendar')
+    assert snapshot['asOf'] == snapshot['calendarAsOf'] == stamp
+    assert snapshot['calendarStatus'] == 'unavailable'
+    assert snapshot['intraday']['sizing'] == 'check_calendar'
 
 
 def test_matrix_refresh_api_owner_only_and_rate_limit(draft, monkeypatch, tmp_path):
