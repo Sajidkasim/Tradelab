@@ -131,7 +131,7 @@ export default function TradeForm({
         Object.assign(body, {
           symbol,
           direction,
-          account_id: Number(account),
+          account_id: journalOrigin?.shared ? null : Number(account),
           source,
           entry_time: nyToUtc(start, journalZone),
           exit_time: nyToUtc(exit || start, journalZone),

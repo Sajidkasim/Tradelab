@@ -60,7 +60,7 @@ test('Journal accounts, plan chips and equity use saved entries', async ({page})
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('one Journal card can cover three copy-trading accounts', async ({page}) => {
+test('three copy-trading accounts on one Journal card create one Lab trade', async ({page}) => {
   const origin = 'http://127.0.0.1:8119';
   const day = '2026-08-19';
   await page.goto(`${origin}/journal?day=${day}`);
@@ -80,6 +80,12 @@ test('one Journal card can cover three copy-trading accounts', async ({page}) =>
   await page.getByRole('button',{name:'Add trade',exact:true}).click();
   const card = page.getByRole('article',{name:'Journal trade 1',exact:true});
   for (const name of names) await card.getByRole('checkbox',{name,exact:true}).check();
+  for (const [field, value] of [['Market', 'NQ'], ['Buy or sell', 'Buy'], ['Strategy', 'Displacement continuation']]) {
+    await card.getByRole('combobox',{name:field,exact:true}).click();
+    await page.getByRole('option',{name:value,exact:true}).click();
+  }
+  await card.getByRole('spinbutton',{name:'Amount risked ($)',exact:true}).fill('75');
+  await card.getByRole('spinbutton',{name:'Profit / loss ($)',exact:true}).fill('150');
   await card.getByRole('textbox',{name:'Trade notes',exact:true}).fill('One shared review.');
   const pending = page.waitForResponse(response=>response.url().endsWith(`/api/journal/${day}`)&&response.request().method()==='PUT');
   await page.getByRole('button',{name:'Save entry',exact:true}).first().click();
@@ -89,6 +95,22 @@ test('one Journal card can cover three copy-trading accounts', async ({page}) =>
   await page.reload();
   await expect(card).toContainText(names.join(', '));
   await card.locator('.pj-trade-summary').click();
+  for (const name of names) await expect(card.getByRole('checkbox',{name,exact:true})).toBeChecked();
+  const before = await (await page.request.get(origin + '/api/trades')).json();
+  await card.getByRole('button',{name:'Add to Strategy Lab',exact:true}).click();
+  const dialog = page.getByRole('dialog',{name:'Add Journal trade to Strategy Lab',exact:true});
+  await expect(dialog.getByRole('spinbutton',{name:'Net result ($)',exact:true})).toHaveValue('150');
+  await expect(dialog.getByRole('spinbutton',{name:'Original risk ($)',exact:true})).toHaveValue('75');
+  await dialog.getByRole('button',{name:'Save to Strategy Lab',exact:true}).click();
+  await expect(card.getByRole('link',{name:'Open in Lab',exact:true})).toBeVisible();
+  const after = await (await page.request.get(origin + '/api/trades')).json();
+  expect(after).toHaveLength(before.length + 1);
+  const added = after.find(trade => !before.some(prior => prior.id === trade.id));
+  expect(added).toMatchObject({account_id:null, net_pnl:150, initial_risk:75});
+  await page.reload();
+  await expect(card).toContainText(names.join(', '));
+  await card.locator('.pj-trade-summary').click();
+  await expect(card.getByRole('link',{name:'Open in Lab',exact:true})).toBeVisible();
   for (const name of names) await expect(card.getByRole('checkbox',{name,exact:true})).toBeChecked();
 });
 

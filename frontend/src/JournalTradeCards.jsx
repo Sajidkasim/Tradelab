@@ -106,7 +106,7 @@ export default function JournalTradeCards({
       const open = expanded === trade.id;
       const selected = tradeAccountIds(trade);
       const multi = selected.length > 1;
-      const assignableAccounts = accounts?.filter(account => showArchivedAccounts || (account.status || 'active') === 'active' || selected.includes(account.id));
+      const assignableAccounts = (accounts || []).filter(account => showArchivedAccounts || (account.status || 'active') === 'active' || selected.includes(account.id));
       const realised = realisedR(trade.net_pnl, trade.risk_amount);
       return <article key={trade.id} className={`pj-trade-card ${open ? 'is-open' : ''} ${trade.id === freshTradeId ? 'is-new' : ''}`} aria-label={`Journal trade ${index + 1}`}>
         <button type="button" className="pj-trade-summary" aria-expanded={open} onClick={() => setExpanded(open ? null : trade.id)}>
@@ -131,17 +131,17 @@ export default function JournalTradeCards({
             {trade.strategy && ![...choices, ...(meta?.archived_choices?.strategies || [])].includes(trade.strategy) && <label className="pj-field pj-wide">Strategy name<input aria-label="Strategy name" maxLength={120} value={trade.strategy} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'strategy', e.target.value)}/></label>}
             <Select label="Setup grade" value={trade.setup_grade || ''} onChange={e => onChange(trade.id, 'setup_grade', e.target.value)} values={[{value: '', label: 'Choose grade'}, {value: 'A+', label: 'A+ setup'}, {value: 'A', label: 'A setup'}, {value: 'B', label: 'B setup'}]} disabled={busy}/>
             <Select label="Trade type" value={trade.source} onChange={e => onChange(trade.id, 'source', e.target.value)} values={[{value: 'manual', label: 'Live'}, {value: 'backtest', label: 'Backtesting'}]} disabled={busy || !!trade.lab_trade_id}/>
-            {assignableAccounts?.length > 1 && !trade.lab_trade_id ? (
+            {multi || (assignableAccounts?.length > 1 && !trade.lab_trade_id) ? (
               <fieldset className="pj-confirmations pj-wide">
                 <legend className="pj-acct-fieldset-legend">
                   <span>Trade accounts</span>
-                  {hasArchivedAccounts && (
+                  {!trade.lab_trade_id && hasArchivedAccounts && (
                     <button type="button" className="pj-inline-toggle" onClick={() => setShowArchivedAccounts(v => !v)}>
                       {showArchivedAccounts ? 'Hide blown/passed' : 'Show blown/passed'}
                     </button>
                   )}
                 </legend>
-                {(presets.length > 0 || (onSavePreset && selected.length >= 2)) && (
+                {!trade.lab_trade_id && (presets.length > 0 || (onSavePreset && selected.length >= 2)) && (
                   <div className="pj-presets-bar">
                     {presets.map(preset => (
                       <span key={preset.id} className="pj-preset-chip">
@@ -171,8 +171,8 @@ export default function JournalTradeCards({
                     )}
                   </div>
                 )}
-                <div>{assignableAccounts.map(account => <label key={account.id}><input type="checkbox" checked={selected.includes(account.id)} disabled={busy} onChange={e => onChange(trade.id, 'account_ids', e.target.checked ? [...selected, account.id] : selected.filter(id => id !== account.id))}/>{account.name}{account.status === 'blown' ? ' · Blown' : account.status === 'passed' ? ' · Passed' : ''}</label>)}</div>
-                {multi && <p>Enter the combined P&amp;L and risk for the selected accounts. Filtering to one account estimates an even per-account share.</p>}
+                <div>{assignableAccounts.filter(account => !trade.lab_trade_id || selected.includes(account.id)).map(account => <label key={account.id}><input type="checkbox" checked={selected.includes(account.id)} disabled={busy || !!trade.lab_trade_id} onChange={e => onChange(trade.id, 'account_ids', e.target.checked ? [...selected, account.id] : selected.filter(id => id !== account.id))}/>{account.name}{account.status === 'blown' ? ' · Blown' : account.status === 'passed' ? ' · Passed' : ''}</label>)}</div>
+                {multi && !trade.lab_trade_id && <p>Enter the combined P&amp;L and risk for the selected accounts. Filtering to one account estimates an even per-account share.</p>}
               </fieldset>
             ) : (
               <AccountSelector label="Trade account" accounts={assignableAccounts} value={trade.account_id} unassigned disabled={busy || !accounts} onChange={value => onChange(trade.id, 'account_id', value)}/>
@@ -209,9 +209,9 @@ export default function JournalTradeCards({
             {trade.lab_trade_id && !trade.replay_id && <ReplayButton reference={`lab-${trade.lab_trade_id}`} notes={trade.notes}/>}
             {onDuplicate && <button type="button" className="pj-link" disabled={busy || entry.trades.length >= 30} onClick={() => onDuplicate(trade)}><Copy size={14}/> Duplicate card</button>}
             <button type="button" className="pj-remove" disabled={busy} onClick={() => onRemove(trade.id)}><Trash2 size={15}/> Remove card</button>
-            <div>{trade.lab_trade_id ? <><a className="pt-btn" href={`/lab?trade=${trade.lab_trade_id}#trades`}>Open in Lab <ArrowUpRight size={16}/></a><button type="button" className="pj-link" disabled={busy} onClick={() => onLink(trade)}>Change link</button></> : <><button type="button" className="pj-link" disabled={busy || multi} onClick={() => onLink(trade)}><Link2 size={15}/> Link existing trade</button><button type="button" className="pt-btn" disabled={busy || multi || !trade.symbol || !trade.direction || !trade.strategy.trim()} onClick={() => onAddToLab(trade)}><FlaskConical size={16}/> Add to Strategy Lab</button></>}</div>
+            <div>{trade.lab_trade_id ? <><a className="pt-btn" href={`/lab?trade=${trade.lab_trade_id}#trades`}>Open in Lab <ArrowUpRight size={16}/></a><button type="button" className="pj-link" disabled={busy} onClick={() => onLink(trade)}>Change link</button></> : <><button type="button" className="pj-link" disabled={busy} onClick={() => onLink(trade)}><Link2 size={15}/> Link existing trade</button><button type="button" className="pt-btn" disabled={busy || !trade.symbol || !trade.direction || !trade.strategy.trim()} onClick={() => onAddToLab(trade)}><FlaskConical size={16}/> Add to Strategy Lab</button></>}</div>
           </div>
-          <p className="pj-trade-help">{multi ? 'This card records a shared Journal entry. Select one account to link a single Strategy Lab trade.' : trade.lab_trade_id ? 'Edit journal notes here. Open Strategy Lab to update the linked trade’s setup and result.' : 'Add to Strategy Lab to include this trade in your strategy statistics.'}</p>
+          <p className="pj-trade-help">{trade.lab_trade_id ? 'Edit journal notes here. Open Strategy Lab to update the linked trade’s setup and result.' : multi ? 'This card counts as one Strategy Lab trade across the selected accounts.' : 'Add to Strategy Lab to include this trade in your strategy statistics.'}</p>
         </div>}
       </article>;
     })}</div>

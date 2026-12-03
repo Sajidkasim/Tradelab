@@ -165,8 +165,6 @@ def save_day(database, day, values):
             if any(account_id not in account_ids for account_id in selected):
                 raise ValueError('Choose accounts from your Journal.')
             linked_id = prior.get('lab_trade_id')
-            if linked_id and len(selected) > 1:
-                raise ValueError('A linked Strategy Lab trade can have one Journal account.')
             if selected or 'account_ids' in item or 'account_id' in item:
                 item = {**item, 'account_ids': selected, 'account_id': selected[0] if len(selected) == 1 else None}
             card = {'symbol':'', 'direction':'', 'strategy':'', 'time':'', 'source':'manual', 'notes':'',
@@ -234,8 +232,6 @@ def link_trade(database, day, record_id, trade_id):
     card = next((t for t in current['trades'] if t['id'] == record_id), None)
     if card is None:
         raise ValueError('Save this journal trade first.')
-    if trade_id is not None and len(card_accounts(card)) > 1:
-        raise ValueError('Choose one account before linking a Strategy Lab trade.')
     if trade_id is not None and database.get_trade(trade_id) is None:
         raise ValueError('Choose a trade from your own Strategy Lab.')
     snapshot = trade_snapshot(database, trade_id) if trade_id is not None else {}

@@ -405,6 +405,8 @@ def test_traded_today_is_optional_and_preserved_on_partial_updates(draft):
 
 
 def test_shared_journal_card_counts_combined_result_once(draft):
+    from tests.test_webapp import trade_payload
+
     client, _, state = draft
     login(client, state)
     day = '2026-08-19'
@@ -429,6 +431,40 @@ def test_shared_journal_card_counts_combined_result_once(draft):
     saved = client.put(f'/api/journal/{day}', json={'trades': [{**card, 'notes': 'Updated review.'}]})
     assert saved.status_code == 200
     assert saved.json()['trades'][0]['account_ids'] == accounts
+    payload = {
+        **trade_payload(source='manual', pnl=90),
+        'account_id': None, 'journal_day': day, 'journal_trade_id': card['id'],
+    }
+    response = client.post('/api/trades', json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()['inserted'] == 1
+    linked = response.json()['journal_entry']
+    lab_id = linked['trades'][0]['lab_trade_id']
+    assert linked['trades'][0]['account_ids'] == accounts
+    assert linked['day_result']['total_trades'] == 1
+    assert linked['trade_results'] == entry['trade_results']
+    retry = client.post('/api/trades', json=payload)
+    assert retry.status_code == 200 and retry.json()['inserted'] == 0
+    assert retry.json()['journal_entry']['trades'][0]['lab_trade_id'] == lab_id
+    trades = client.get('/api/trades').json()
+    assert len(trades) == 1
+    assert trades[0]['account_id'] is None
+    assert trades[0]['net_pnl'] == 90 and trades[0]['initial_risk'] == 50
+    stats = client.post('/api/results', json={'scope': 'Forward testing'}).json()['stats']
+    assert stats['trades'] == 1 and stats['net_pnl'] == 90 and stats['avg_r'] == pytest.approx(1.8)
+    saved = client.put(f'/api/journal/{day}', json={'trades': [{**card, 'notes': 'Edited after linking.'}]})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()['trades'][0]['lab_trade_id'] == lab_id
+    assert saved.json()['trades'][0]['account_ids'] == accounts
+
+    other = {**card, 'id': 'e'*32}
+    assert client.put(f'/api/journal/{day}', json={'trades': [card, other]}).status_code == 200
+    second = client.post('/api/trades', json={**payload, 'journal_trade_id': other['id']})
+    assert second.status_code == 200 and second.json()['inserted'] == 1
+    assert second.json()['journal_entry']['day_result']['net_pnl'] == 180
+    assert len(client.get('/api/trades').json()) == 2
+    assert client.post('/api/trades', json={**trade_payload(), 'account_id': None}).status_code == 422
+
     invalid = {**card, 'account_ids': [999999]}
     assert client.put(f'/api/journal/{day}', json={'trades': [invalid]}).status_code == 422
     assert client.get('/api/journal').json()[0]['trades'][0]['account_ids'] == accounts

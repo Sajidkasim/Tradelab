@@ -95,7 +95,7 @@ class Review(StrictModel):
 class NewTrade(Review):
     symbol: str = Field(max_length=30)
     direction: Literal["long", "short"]
-    account_id: int
+    account_id: int | None
     source: Literal["backtest", "manual"]
     entry_time: datetime
     exit_time: datetime

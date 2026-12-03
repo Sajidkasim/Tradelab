@@ -430,8 +430,6 @@ def create_app(config: Settings | None = None):
     @app.post("/api/trades")
     def add_trade(payload: NewTrade, request: Request, member=Depends(workspace)):
         database = db(request, member)
-        if payload.account_id not in {a.id for a in database.accounts()}:
-            raise ValueError("Choose an account in your workspace.")
         if payload.entry_time.tzinfo is None or payload.exit_time.tzinfo is None:
             raise ValueError("Trade times require an explicit time zone.")
         labels = edge.write_labels(**payload.labels.model_dump())
@@ -439,25 +437,37 @@ def create_app(config: Settings | None = None):
             labels.remove("edge:reviewed")
         values = payload.model_dump(exclude={"labels", "confirmed", "study_id", "risk_unavailable", "journal_day", "journal_trade_id", "custom_fields"})
         values['source'] = Source(values['source'])
-        trade = edge.build_trade(instruments=database.instruments(), tags=labels, **values)
         with app.state.workspaces.workspace_lock(member['key']):
-            trade.custom_metadata = custom_trade_fields.merge({}, database, payload.custom_fields)
             journal_day = payload.journal_day.isoformat() if payload.journal_day else None
             if bool(journal_day) != bool(payload.journal_trade_id):
                 raise ValueError('Choose a saved journal trade and day.')
+            shared = False
             if journal_day:
                 journal_preview()
                 record = daily_journal.trade_entry(database, journal_day, payload.journal_trade_id)
                 if record is None:
                     raise ValueError('Save the journal trade before adding it to the Lab.')
-                if len(daily_journal.card_accounts(record)) > 1:
-                    raise ValueError('Choose one account before adding a trade to Strategy Lab.')
+                shared = len(daily_journal.card_accounts(record)) > 1
+            if payload.account_id is None:
+                if not shared:
+                    raise ValueError("Choose an account in your workspace.")
+            elif payload.account_id not in {a.id for a in database.accounts()}:
+                raise ValueError("Choose an account in your workspace.")
+            if shared:
+                values['account_id'] = None
+            trade = edge.build_trade(instruments=database.instruments(), tags=labels, **values)
+            trade.custom_metadata = custom_trade_fields.merge({}, database, payload.custom_fields)
+            if journal_day:
                 linked = record.get('lab_trade_id') or daily_journal.linked_record(database, journal_day, payload.journal_trade_id)
                 if linked and database.get_trade(linked) is not None:
                     entry = daily_journal.link_trade(database, journal_day, payload.journal_trade_id, linked)
                     app.state.workspaces.bump(member['key'])
                     return {'inserted': 0, 'skipped': 1, 'journal_entry': entry}
-                trade.tags.append(daily_journal.journal_tag(journal_day, payload.journal_trade_id))
+                origin = daily_journal.journal_tag(journal_day, payload.journal_trade_id)
+                trade.tags.append(origin)
+                if shared:
+                    # Each shared card is one execution, even when two cards have identical fills.
+                    trade.external_id = origin
             fields = tag_cleanup.trade_fields(trade, database.get_setting(tag_cleanup.KEY, {}))
             trade.tags, trade.setup_name = fields['tags'], fields['setup_name']
             research.attach(database, trade, payload.study_id or '')
