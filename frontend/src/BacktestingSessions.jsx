@@ -113,6 +113,9 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
 
  const layoutSavers=useRef({}),prefetch=useRef(null);
  const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
+ const [continuationFailure,setContinuationFailure]=useState(null);
+ const failedContinuation=continuationFailure && continuationFailure.id===active?.session.id && continuationFailure.nextDay===active?.session.next_day;
+ const rollover=failedContinuation ? continuationFailure.rollover : null;
  const manualCursor=useRef(null);
  const latest=useRef({data:null,cursor:0}),queue=useRef(Promise.resolve()),locked=useRef(false);
  latest.current={data:active,cursor};
@@ -121,9 +124,6 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  async function opened(data,ticket=openingTicket.current){
   if(ticket!==openingTicket.current)return;
   setOpeningStage('Preparing replay history…');
-  if(data.session.next_day&&data.session.last_cursor-data.session.cursor<3000){
-   const reply=await api(`/backtesting/sessions/${data.session.id}/continue`,{method:'POST',body:{version:data.session.version,cursor:data.session.cursor,days:3}});data={...data,...reply};
-  }
   await prepareReplayCharts(data.sample);
   if(ticket!==openingTicket.current)return;
   setOpeningStage('Preparing candle chart…');
@@ -147,6 +147,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   }));
   setChartWorkspace({charts,activeChartId:charts.slice(0,count).some(pane=>pane.id===group.activeChartId)?group.activeChartId:'primary',syncCrosshair:Boolean(group.syncCrosshair),syncIntervals:Boolean(group.syncIntervals)});
   manualCursor.current=null;
+  setContinuationFailure(null);
   setPaneCount(count);latest.current={data,cursor:data.session.cursor};setActive(data);setCursor(data.session.cursor);setSaveError('');history.replaceState({},'',`/backtesting?session=${data.session.id}${new URLSearchParams(location.search).get('drawingDebug')==='1'?'&drawingDebug=1':''}`)
  }
  useEffect(()=>{
@@ -191,15 +192,34 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   finally{if(!background){locked.current=false;setBusy(false)}}
  }
  function continueSession(background=false){
-  if(prefetch.current)return prefetch.current;
+  if(prefetch.current){
+   return background ? prefetch.current : prefetch.current.catch(error=>{
+    if(error.detail?.code==='contract_roll' && error.detail.prefetch_only)return continueSession();
+    throw error;
+   });
+  }
   if(!background){locked.current=true;setBusy(true)}
-  setSaveError('');
-  const task=enqueue(async()=>{const {data,cursor:at}=latest.current;const reply=await api(`/backtesting/sessions/${data.session.id}/continue`,{method:'POST',body:{version:data.session.version,cursor:at,days:3}});await prepareReplayCharts(reply.sample);accept(reply);return reply}).catch(e=>{setSaveError(e.message);throw e}).finally(()=>{prefetch.current=null;if(!background){locked.current=false;setBusy(false)}});
+  const task=enqueue(async()=>{
+   const {data,cursor:at}=latest.current;
+   const {id,version,next_day:nextDay}=data.session;
+   try{
+    const reply=await api(`/backtesting/sessions/${id}/continue`,{method:'POST',body:{version,cursor:at,days:3,prefetch:background}});
+    // The server has already saved this version. The chart can build its cache on demand.
+    await prepareReplayCharts(reply.sample).catch(()=>{});
+    accept(reply);
+    setContinuationFailure(null);
+    return reply;
+   }catch(error){
+    const rollover=error.detail?.code==='contract_roll' ? error.detail : null;
+    setContinuationFailure({id,nextDay,rollover});
+    throw error;
+   }
+  }).finally(()=>{prefetch.current=null;if(!background){locked.current=false;setBusy(false)}});
   prefetch.current=task;return task;
  }
  useEffect(()=>{
-  if(active?.session.next_day&&active.session.last_cursor-cursor<2000&&!prefetch.current&&!saveError)continueSession(true).catch(()=>{});
- },[active?.sample,cursor,active?.session.next_day,saveError]);
+  if(!opening&&active?.session.next_day&&active.session.last_cursor-cursor<2000&&!prefetch.current&&!failedContinuation&&!saveError)continueSession(true).catch(()=>{});
+ },[opening,active?.sample,cursor,active?.session.next_day,failedContinuation,saveError]);
  async function leave(){try{await Promise.all(Object.values(layoutSavers.current).map(saveLayout=>saveLayout?.()));await save();setNewsOpen(false);setZenMode(false);setActive(null);history.replaceState({},'','/backtesting');await list()}catch{}}
  function confirmDelete(items){setError('');setPurging(items);setPurgeName('')}
  async function purge(){setBusy(true);setError('');try{await api('/backtesting/sessions/delete',{method:'POST',body:{ids:purging.map(item=>item.id),confirmation:purgeName}});setPurging(null);setPurgeName('');setSelectedSessions([]);await list()}catch(e){setError(e.message)}finally{setBusy(false)}}
@@ -227,12 +247,13 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  if(opening&&!active)return loading;
  if(active){
   const closeFrame=active.projection.frames[cursor-active.session.spec.start_cursor];
+  const contractEnd=Boolean(rollover&&cursor===active.session.last_cursor);
   const replayTime=active.sample.markets[active.session.root].bars[cursor].time+60000;
   const visiblePanes=chartWorkspace.charts.slice(0,paneCount);
   const selectedPane=visiblePanes.find(pane=>pane.id===chartWorkspace.activeChartId);
   const tradingPane=selectedPane?.symbol===active.session.root?selectedPane.id:visiblePanes.find(pane=>pane.symbol===active.session.root)?.id;
   const selectPane=id=>setChartWorkspace(state=>state.activeChartId===id?state:{...state,activeChartId:id});
-  const common={tradingPane,closeTicket,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,session:active.session,projection:active.projection,cursor,onCursor:(at,manual)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at)}},onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
+  const common={tradingPane,closeTicket,rollover,contractEnd,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,session:active.session,projection:active.projection,cursor,onCursor:(at,manual)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at)}},onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
   return <>{opening&&loading}<div className={`backtesting-workspace bt-layout${zenMode?' bt-zen':''}`} inert={opening||undefined} style={opening?{position:"fixed",inset:0,visibility:"hidden"}:undefined}>
    <div className="bt-shared-toolbar" ref={setToolbarHost}/>
    {twoCharts&&<SlidingSelection className="bt-mobile-charts" value={chartWorkspace.activeChartId} role="group" aria-label="Show chart">
@@ -251,7 +272,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
    </div>
    <div className="bt-shared-playback" ref={setControlsHost}/>
   </div>
-   {closeTicket&&closeFrame?.position&&<ReplayClosePosition position={closeFrame.position} session={active.session}
+   {closeTicket&&closeFrame?.position&&<ReplayClosePosition position={closeFrame.position} session={active.session} contractEnd={contractEnd}
     disabled={busy||(cursor===active.session.last_cursor&&!active.session.next_day&&!closeFrame.position.partial_target)} onClose={()=>setCloseTicket(false)} onAction={action}/>}</>;
  }
 

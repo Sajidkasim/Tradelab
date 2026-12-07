@@ -35,7 +35,7 @@ const chartTheme = mode => ({
 const drawingTools = ['trendline', 'hline', 'hray', 'box', 'fibretracement', 'text', 'position'];
 const popular = ['sma', 'ema', 'vwap', 'rsi', 'macd', 'bb', 'atr'];
 
-export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
+export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
   const drawingGeometry=useRef(null);
   const [drawingEditor,setDrawingEditor]=useState(null);
   const [drawingMenu,setDrawingMenu]=useState(null);
@@ -66,6 +66,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     try{return await onAction(kind,order)}finally{if(kind==='order')setSubmittingOrder(null)}
   }
   const finished=cursor===session.last_cursor;
+  const canAdvance=!finished || Boolean(session.next_day && !(contractEnd && (frame.position || frame.order)));
   const lastRendered=useRef(null),marketRequest=useRef(null),marketSettled=useRef(Promise.resolve()),symbolViews=useRef(new Map());
   const [marketVersion,setMarketVersion]=useState(0);
   const failedMarket=useRef(null);
@@ -265,14 +266,19 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   useEffect(() => {if (ready) chartRef.current?.setTheme(chartTheme(theme))}, [theme, ready]);
   useEffect(() => {document.title = `${session.name} — Primus Backtesting`}, [session.name]);
   async function next(){
-    if(finished&&session.next_day){try{await onContinue();onCursor(cursor+1,true)}catch(e){setError(e.message)};return}
+    if(!canAdvance)return;
+    if(finished){
+      try{await onContinue();onCursor(cursor+1,true)}
+      catch(error){if(error.detail?.code!=='contract_roll')setError(error.message)}
+      return;
+    }
     onCursor(nextReplayCursor(timeline,cursor,Number(step)),true);
   }
   const playback=useRef(null),continuing=useRef(null);
-  playback.current={enabled:playing&&!closeTicket&&!secondary&&ready&&!busy&&!sessionBusy&&!saveError,speed,step,timeline,cursor,finished,nextDay:session.next_day,lastCursor:session.last_cursor,onCursor,onContinue};
+  playback.current={enabled:playing&&canAdvance&&!closeTicket&&!secondary&&ready&&!busy&&!sessionBusy&&!saveError,speed,step,timeline,cursor,finished,nextDay:session.next_day,lastCursor:session.last_cursor,onCursor,onContinue};
   useEffect(()=>{
-    if(saveError||(finished&&!session.next_day))setPlaying(false);
-  },[saveError,finished,session.next_day]);
+    if(saveError||!canAdvance)setPlaying(false);
+  },[saveError,canAdvance]);
   useEffect(()=>{
     if(secondary||!playing)return;
     continuing.current=null;
@@ -283,7 +289,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         continuing.current=state.timeline.at(-1).time;
         return Promise.resolve().then(()=>state.onContinue()).then(()=>{
           state.onCursor(state.cursor+1);
-        }).catch(e=>{setError(e.message);setPlaying(false)});
+        }).catch(error=>{if(error.detail?.code!=='contract_roll')setError(error.message);setPlaying(false)});
       }
       // Multiple due ticks become a single React/chart update for this frame.
       let at=state.cursor;
@@ -349,10 +355,10 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       if(closeTicket||picker||timeframeEditor||toolsEditor||sessionRangeEditor||clearDrawings||drawingEditor)return;
       if(document.querySelector('.modal-backdrop,.modal'))return;
       const key=event.key.toLowerCase();
-      if(event.code==='Space'&&!event.repeat&&ready&&!busy&&!sessionBusy&&!(finished&&!session.next_day)){
+      if(event.code==='Space'&&!event.repeat&&ready&&!busy&&!sessionBusy&&canAdvance){
         event.preventDefault();
         setPlaying(p=>!p);
-      }else if(event.key==='ArrowRight'&&!playing&&ready&&!busy&&!sessionBusy&&!(finished&&!session.next_day)){
+      }else if(event.key==='ArrowRight'&&!playing&&ready&&!busy&&!sessionBusy&&canAdvance){
         event.preventDefault();
         void nextRef.current?.();
       }else if(key==='f'&&!event.repeat&&onToggleZen){
@@ -362,7 +368,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     };
     window.addEventListener('keydown',onKeyDown);
     return()=>window.removeEventListener('keydown',onKeyDown);
-  },[secondary,ready,busy,sessionBusy,finished,session.next_day,playing,closeTicket,picker,timeframeEditor,toolsEditor,sessionRangeEditor,clearDrawings,drawingEditor,onToggleZen]);
+  },[secondary,ready,busy,sessionBusy,canAdvance,playing,closeTicket,picker,timeframeEditor,toolsEditor,sessionRangeEditor,clearDrawings,drawingEditor,onToggleZen]);
 
   async function snapChartToJournal(){
     const rootEl=host.current;
@@ -485,10 +491,10 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       {ready&&!secondary&&<DrawingFavoritesBar chart={chartRef.current} position={favoriteBarPosition.current} onPosition={value=>{favoriteBarPosition.current=value;dirtyLayout()}}/>}
       {ready&&symbol!=='QQQ'&&<SessionRanges timeframe={timeframe} id={paneId} chart={chartRef.current} sample={sample} symbol={symbol} session={session} cursor={cursor} clock={replayTime} options={sessionRangeOptions}/>}
       {watermark&&minuteWatermarks[timeframe]!==false&&<div className="bt-timeframe-watermark" aria-label="Timeframe watermark">{timeframeName}</div>}
-      {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}
+      {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} manageAtRoll={contractEnd&&!sessionBusy} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}
       {error && <div className="bt-error" role="alert"><span>{error}</span>{failedMarket.current&&<button onClick={()=>{failedMarket.current=null;setError('');setMarketVersion(n=>n+1)}}>Retry chart history</button>}<button aria-label="Dismiss chart message" onClick={() => setError('')}><X size={16}/></button></div>}
     </main>
-    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>{jumpToLatest.current=true;onCursor(at,true)}} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}
+    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>{jumpToLatest.current=true;onCursor(at,true)}} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} canAdvance={canAdvance} rollover={rollover} contractEnd={contractEnd} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}
     <footer className="bt-clock-footer">
       <time dateTime={new Date(replayTime+60000).toISOString()} aria-label="Replay time">{clockParts(replayTime+60000,clockZone).day} · {replayClockLabel(replayTime+60000,clockZone)}</time>
       {symbol==='QQQ'&&<Select label="QQQ trading session" value={qqqHours} disabled={!ready||busy}

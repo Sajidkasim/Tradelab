@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {Button, Field, Modal} from './components';
 
-export default function ReplayClosePosition({position, session, onClose, onAction, disabled}) {
+export default function ReplayClosePosition({position, session, contractEnd, onClose, onAction, disabled}) {
   const [quantity, setQuantity] = useState(String(position.qty));
   const [atLevel, setAtLevel] = useState(false);
   const [price, setPrice] = useState('');
@@ -27,11 +27,16 @@ export default function ReplayClosePosition({position, session, onClose, onActio
   return <Modal title="Close position" className="bt-order-modal" onClose={() => !pending && onClose()}>
     <form className="stack" onSubmit={event => {
       event.preventDefault();
-      if (valid && !disabled && !pending && !target) submit('close');
+      if (disabled || pending) return;
+      if (contractEnd) submit('close_at_roll');
+      else if (valid && !target) submit('close');
     }}>
       <p>{position.side === 'buy' ? 'Long' : 'Short'} {session.instrument} · {position.qty} remaining</p>
-      {!target && position.qty === 1 && <small>Only one unit remains. A partial close needs at least two.</small>}
-      {target ? <>
+      {!contractEnd && !target && position.qty === 1 && <small>Only one unit remains. A partial close needs at least two.</small>}
+      {contractEnd ? <>
+        <p>This closes the remaining practice position at the final candle’s close, with your session’s fees and slippage.</p>
+        <Button type="submit" variant="primary" disabled={disabled} busy={pending}>Close at last price</Button>
+      </> : target ? <>
         <p>Partial target pending · {target.qty} at {target.price}</p>
         <Button type="button" disabled={disabled} busy={pending} onClick={() => submit('cancel_partial')}>Cancel partial target</Button>
       </> : <>

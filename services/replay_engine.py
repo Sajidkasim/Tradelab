@@ -166,6 +166,13 @@ def project(bars, spec, commands, *, compact=False):
                     if position['target'] is not None and (position['target']-price)*sign<0:
                         raise ValueError('The partial target must be at or before the final target.')
                 closing={'qty':qty,'price':price}
+            elif kind == 'close_at_roll':
+                if not position:
+                    raise ValueError('There is no open position to close.')
+                # The server validates the boundary when accepting this action.
+                # Its saved exit stays at that candle when more history is appended.
+                sign = 1 if position['side'] == 'buy' else -1
+                exit_position(i, bar['close'] - slip * sign, 'contract roll')
             elif kind=='cancel_partial':
                 if not closing or closing['price'] is None:
                     raise ValueError('There is no partial target to cancel.')

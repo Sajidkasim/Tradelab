@@ -102,6 +102,7 @@ body:has(.backtesting-workspace){overflow:hidden}
 .bt-pane-tag{font:inherit;font-size:12px;font-weight:650;border:0;border-radius:4px;padding:4px 9px;background:var(--bt-border);color:var(--bt-muted);cursor:pointer}
 .is-selected .bt-pane-tag{background:#287d70;color:#fff}
 .bt-shared-playback{min-width:0}.bt-shared-toolbar .bt-timeframes{min-width:0;max-width:100%;overflow-x:auto}
+.bt-rollover-notice{margin:0;padding:7px 12px;border-top:1px solid var(--bt-border);color:var(--bt-ink);background:var(--bt-selected);font-size:12px;line-height:1.4}
 @media(max-width:900px){.bt-panes-split{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}.bt-pane-heading{min-height:28px;padding:2px 8px}.bt-panes-split .bt-statusbar .bt-save-status,.bt-panes-split .bt-statusbar .bt-attribution{display:none}}
 
 .bt-panes-split .bt-statusbar{gap:8px;padding:0 8px;min-height:32px;white-space:nowrap}.bt-panes-split .bt-statusbar>div{gap:8px}.bt-panes-split .bt-statusbar .bt-bar-count{display:none}.bt-panes-split .bt-sample{overflow:hidden;text-overflow:ellipsis;min-width:0}.bt-panes-split .bt-statusbar .bt-attribution{font-size:9px}

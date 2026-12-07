@@ -77,13 +77,14 @@ class ProgressInput(BaseModel):
 
 class ContinueInput(ProgressInput):
     days:int=Field(default=1,ge=1,le=10,strict=True)
+    prefetch: bool = False
 
 class PurgeInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     confirmation:str=Field(max_length=80)
 
 class ActionInput(ProgressInput):
-    kind:Literal['order','cancel','close','amend','cancel_partial']
+    kind:Literal['order','cancel','close','amend','cancel_partial','close_at_roll']
     event_id:UUID
     close_qty:int|None=Field(default=None,ge=1,le=50,strict=True)
     close_price:float|None=Field(default=None,gt=0,allow_inf_nan=False,strict=True)
@@ -383,6 +384,12 @@ def mount(app,config,workspace):
         following=next((day for day in available if day>last),None)
         # Never bridge years between isolated hosted samples as an overnight gap.
         return following if following and (date.fromisoformat(following)-date.fromisoformat(last)).days<=7 else None
+
+    def last_contract(record, data):
+        root = record['root']
+        segments = record.get('continuation_days')
+        last_data = history(segments[-1]['day'], root)[0] if segments else data
+        return last_data['markets'][root]['contract']
     @timed("save session including history read")
     def save(db,record,plan,data=None):
         if data is None:data=checked_data(record)
@@ -603,21 +610,32 @@ def mount(app,config,workspace):
                 valid_cursor(record,payload.cursor)
                 record=deepcopy(record);combined=checked_data(record)
                 state=projection(record,combined)['frames'][payload.cursor-record['spec']['start_cursor']]
-                previous=record.get('continuation_days',[])
-                last_data=history(previous[-1]['day'],record['root'])[0] if previous else combined
+                root = record['root']
+                current_contract = last_contract(record, combined)
+                has_exposure = bool(state['position'] or state['order'])
                 added=0
                 for _ in range(payload.days):
                     day=next_day(record)
                     if not day:break
-                    extra,digest=history(day,record['root'])
-                    if (state['position'] or state['order']) and contract_roll_required(record['root'],last_data['markets'][record['root']]['contract'],extra['markets'][record['root']]['contract']):
-                        if added:break
-                        raise ValueError('The next date changes futures contract. Close this position before starting a session in the new contract.')
+                    extra,digest=history(day,root)
+                    following_contract = extra['markets'][root]['contract']
+                    if (has_exposure or payload.prefetch) and contract_roll_required(root, current_contract, following_contract):
+                        if added:
+                            break
+                        raise HTTPException(422, detail={
+                            'code': 'contract_roll', 'next_day': day,
+                            'current_contract': current_contract, 'next_contract': following_contract,
+                            'prefetch_only': not has_exposure,
+                            'message': 'The next trading day uses a different futures contract. '
+                                       + ('Close the open position or cancel the pending order before continuing.'
+                                          if has_exposure else 'Use Next candle to continue into the new contract.'),
+                        })
                     if any(extra['markets'][root]['bars'][0]['time']<=market['bars'][-1]['time'] for root,market in combined['markets'].items()):
                         raise ValueError('The next candle file overlaps this session.')
                     combined={**combined,'markets':{root:{**market,'bars':[*market['bars'],*extra['markets'][root]['bars']]} for root,market in combined['markets'].items()}}
                     record.setdefault('continuation_days',[]).append({'day':day,'digest':digest})
-                    last_data=extra;added+=1
+                    current_contract = following_contract
+                    added += 1
                 if not added:raise ValueError('No following trading day is loaded. Your position remains saved; it has not been closed.')
                 record['cursor']=payload.cursor
                 record['last_cursor']=len(combined['markets'][record['root']]['bars'])-1
@@ -642,6 +660,12 @@ def mount(app,config,workspace):
                 if payload.kind=='close':
                     if payload.close_qty is not None:command['qty']=payload.close_qty
                     if payload.close_price is not None:command['price']=payload.close_price
+                if payload.kind == 'close_at_roll':
+                    following = next_day(record) if payload.cursor == record['last_cursor'] else None
+                    root = record['root']
+                    if not following or not contract_roll_required(root, last_contract(record, data),
+                                                                  history(following, root)[0]['markets'][root]['contract']):
+                        raise ValueError('Closing at the last price is only available on the final candle before a contract change.')
                 record=deepcopy(record);record['commands'].append(command);record['cursor']=payload.cursor
                 plan=projection(record,data);record['version']+=1;save(db,record,plan,data);app.state.workspaces.bump(member['key'])
                 compound_edge.replay_interaction(db, sid)

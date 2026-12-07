@@ -339,12 +339,74 @@ def test_continuation_rejects_contract_roll_and_changed_saved_candles(local,over
     client,app=local;state=create(client);root='/api/backtesting/sessions/'+state['session']['id']
     assert client.post(root+'/action',json={'version':0,'cursor':2,'kind':'order','event_id':str(uuid4()),'order':{'side':'buy','qty':1}}).status_code==200
     overnight['2010-06-08']['markets']['NQ']['contract']='NQU0'
-    assert client.post(root+'/continue',json={'version':1,'cursor':5}).status_code==422
-    assert client.get(root).json()['session']['version']==1
+    blocked = client.post(root+'/continue', json={'version':1,'cursor':5})
+    assert blocked.status_code == 422
+    assert blocked.json()['detail']['code'] == 'contract_roll'
+    reopened = client.get(root).json()
+    assert reopened['session']['version'] == 1
+    assert reopened['projection']['frames'][-1]['position']['qty'] == 1
     overnight['2010-06-08']['markets']['NQ']['contract']='NQM0'
     assert client.post(root+'/continue',json={'version':1,'cursor':5}).status_code==200
     monkeypatch.setattr(replay_sessions,'load_history',lambda day:(deepcopy(overnight[day]),'changed'))
     assert client.get(root).status_code==409
+
+
+def test_contract_roll_prefetch_and_explicit_last_price_close(local, overnight):
+    client, _ = local
+    overnight['2010-06-08']['markets']['NQ']['contract'] = 'NQU0'
+    response = client.post('/api/backtesting/sessions', json={
+        'day': '2010-06-07', 'start_time': '13:30', 'instrument': 'MNQ', 'commission': 0.5, 'slippage': 1,
+    })
+    assert response.status_code == 200
+    root = '/api/backtesting/sessions/' + response.json()['session']['id']
+
+    prefetched = client.post(root + '/continue', json={'version': 0, 'cursor': 2, 'prefetch': True})
+    assert prefetched.status_code == 422
+    assert prefetched.json()['detail']['prefetch_only'] is True
+    assert client.get(root).json()['session']['last_cursor'] == 5
+
+    def send(version, cursor, kind, **extras):
+        return client.post(root + '/action', json={
+            'version': version, 'cursor': cursor, 'kind': kind, 'event_id': str(uuid4()), **extras,
+        })
+
+    assert send(0, 2, 'order', order={'side': 'buy', 'qty': 2}).status_code == 200
+    assert send(1, 4, 'close_at_roll').status_code == 422
+    queued = send(1, 5, 'close')
+    assert queued.json()['projection']['frames'][-1]['position']['closing'] is True
+    settled = send(2, 5, 'close_at_roll')
+    assert settled.status_code == 200, settled.text
+    projection = settled.json()['projection']
+    assert projection['frames'][-1]['position'] is None
+    assert len(projection['trades']) == 1
+    trade = projection['trades'][0]
+    assert (trade['reason'], trade['exit_cursor'], trade['exit'], trade['net']) == ('contract roll', 5, 105.75, 8.0)
+
+    continued = client.post(root + '/continue', json={'version': 3, 'cursor': 5})
+    assert continued.status_code == 200, continued.text
+    assert continued.json()['projection']['trades'] == [trade]
+    assert client.get(root).json()['projection']['trades'] == [trade]
+
+
+def test_pending_order_can_be_cancelled_at_contract_roll(local, overnight):
+    client, _ = local
+    overnight['2010-06-08']['markets']['NQ']['contract'] = 'NQU0'
+    response = create(client)
+    root = '/api/backtesting/sessions/' + response['session']['id']
+    order = {'side': 'buy', 'type': 'limit', 'price': 90, 'qty': 1}
+    placed = client.post(root + '/action', json={
+        'version': 0, 'cursor': 2, 'kind': 'order', 'order': order, 'event_id': str(uuid4()),
+    })
+    assert placed.status_code == 200
+    assert client.post(root + '/continue', json={'version': 1, 'cursor': 5}).status_code == 422
+    cancelled = client.post(root + '/action', json={
+        'version': 1, 'cursor': 5, 'kind': 'cancel', 'event_id': str(uuid4()),
+    })
+    assert cancelled.status_code == 200
+    continued = client.post(root + '/continue', json={'version': 2, 'cursor': 5})
+    assert continued.status_code == 200
+    assert continued.json()['projection']['trades'] == []
+    assert continued.json()['projection']['fills'][-1]['kind'] == 'cancel'
 
 
 def test_unfinished_legacy_sessions_upgrade_but_completed_exits_stay_unchanged(local,candles):

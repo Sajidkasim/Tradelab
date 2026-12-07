@@ -389,6 +389,63 @@ test('an open position continues into the next day without resetting the chart a
  await page.screenshot({path:testInfo.outputPath('overnight-position.png')});
 });
 
+test('a saved futures position reopens at a contract change and closes at the last price', async ({page}) => {
+  test.skip(!existsSync(new URL('../../data/private/replay-index.db', import.meta.url)), 'Full local index required.');
+  const origin = 'http://127.0.0.1:8119';
+  const identity = await (await page.request.get(`${origin}/api/session`)).json();
+  const headers = {Origin: origin, 'X-Primus-CSRF': identity.csrf, 'X-Primus-Replay-Wire': 'columns-v1'};
+  const created = await page.request.post(`${origin}/api/backtesting/sessions`, {headers, data: {
+    name: 'NQ contract change recovery', instrument: 'NQ', day: '2022-12-12', start_time: '23:58',
+  }});
+  expect(created.ok()).toBe(true);
+  const {session} = await created.json();
+  const api = `${origin}/api/backtesting/sessions/${session.id}`;
+  const order = await page.request.post(`${api}/action`, {headers, data: {
+    kind: 'order', version: session.version, cursor: session.cursor, event_id: crypto.randomUUID(),
+    order: {side: 'buy', type: 'market', qty: 1},
+  }});
+  expect(order.ok()).toBe(true);
+  const {session: ordered} = await order.json();
+  expect((await page.request.put(`${api}/progress`, {headers, data: {
+    version: ordered.version, cursor: ordered.last_cursor - 1,
+  }})).ok()).toBe(true);
+
+  let allowPrefetch;
+  const prefetchGate = new Promise(resolve => { allowPrefetch = resolve; });
+  await page.route(`${api}/continue`, async route => { await prefetchGate; await route.continue(); }, {times: 1});
+  await page.setViewportSize({width: 390, height: 844});
+  try {
+    await page.goto(`${origin}/backtesting`);
+    await page.locator('.bt-session-card').filter({hasText: 'NQ contract change recovery'})
+      .getByRole('button', {name: 'Resume', exact: true}).click();
+    await expect(page.getByRole('status', {name: 'Chart status', exact: true})).toHaveText('Chart ready', {timeout: 15000});
+    await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
+  } finally { allowPrefetch(); }
+
+  const rollover = page.locator('.bt-rollover-notice');
+  const next = page.getByRole('button', {name: 'Next candle', exact: true});
+  await expect(rollover).toContainText('NQZ2 to NQH3');
+  await next.click();
+  await expect(next).toBeDisabled();
+  await page.getByRole('button', {name: 'Save session', exact: true}).click();
+  await expect(page.locator('.bt-save-status')).toHaveText('Saved');
+  await page.reload();
+  await expect(rollover).toContainText('Choose Close to exit at the last price.');
+  await page.locator('.bt-position-strip').getByRole('button', {name: 'Close', exact: true}).click();
+  const ticket = page.getByRole('dialog', {name: 'Close position', exact: true});
+  await ticket.getByRole('button', {name: 'Close at last price', exact: true}).click();
+  await expect(ticket).toBeHidden();
+  await expect(rollover).toContainText('Use Next candle to continue.');
+  const clock = page.getByLabel('Replay time', {exact: true});
+  const atClose = await clock.getAttribute('datetime');
+  await next.click();
+  await expect(clock).not.toHaveAttribute('datetime', atClose);
+  await page.getByRole('button', {name: 'Orders and trade history', exact: true}).click();
+  const ledger = page.getByRole('dialog', {name: 'Session trades', exact: true});
+  await expect(ledger.locator('.bt-trade-ledger article')).toHaveCount(1);
+  await expect(ledger.locator('.bt-trade-ledger')).toContainText('contract roll');
+});
+
 test('delete all drawings confirms once and preserves the simulated position and trade markers',async({page})=>{
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();

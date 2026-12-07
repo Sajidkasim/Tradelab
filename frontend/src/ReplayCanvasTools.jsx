@@ -3,7 +3,7 @@ import {ticketLabelOffset} from './replayTicketLayout';
 import {recordTiming} from './replayTiming';
 import {replayProjector} from './replayViewport';
 const money=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(v);
-export default function ReplayCanvasTools({chart,host,frame,session,price,qty,trading,disabled,onAction,onOpenClose,pause,onError,cursor,version}){
+export default function ReplayCanvasTools({chart,host,frame,session,price,qty,trading,disabled,manageAtRoll,onAction,onOpenClose,pause,onError,cursor,version}){
  const [geometry,setGeometry]=useState(null),[menu,setMenu]=useState(null),[drag,setDrag]=useState(null);
  const menuRef=useRef(null),ticket=trading?frame.ticket:null;
  const [pendingLevel,setPendingLevel]=useState(null);
@@ -72,7 +72,7 @@ export default function ReplayCanvasTools({chart,host,frame,session,price,qty,tr
      setPendingLevel(next);
      try{await amend('stop',position.entry)}finally{setPendingLevel(current=>current===next?null:current)}
    }}>BE</button>}
- <button disabled={disabled||frame.position?.closing} aria-label={kind==='entry'?(ticket.pending?'Cancel chart order':'Close chart position'):`Remove ${kind==='stop'?'stop loss':'take profit'}`} onClick={()=>kind==='entry'?(ticket.pending?send('cancel'):(pause(),onOpenClose())):amend(field,null)}>×</button>
+ <button disabled={kind==='entry' && manageAtRoll ? false : disabled||frame.position?.closing} aria-label={kind==='entry'?(ticket.pending?'Cancel chart order':'Close chart position'):`Remove ${kind==='stop'?'stop loss':'take profit'}`} onClick={()=>kind==='entry'?(ticket.pending?send('cancel'):(pause(),onOpenClose())):amend(field,null)}>×</button>
  </div></div>})}<small className="bt-ticket-note">{ticket.pending?'Pending entry · market fill price may differ. ':''}SL/TP amounts are gross, before fees.</small></div>}
  {menu&&<div className="bt-chart-menu" role="menu" aria-label="Chart options" tabIndex={-1} ref={menuRef} style={{left:menu.x,top:menu.y}}>
  {trading&&<><button role="menuitem" disabled={disabled||Boolean(ticket)} onClick={()=>place('buy')}>↗ Buy {qty} {session.instrument} @ {menu.price.toFixed(decimals)} {menu.price<=price?'limit':'stop'}</button>
