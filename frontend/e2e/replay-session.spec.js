@@ -477,7 +477,7 @@ test('selected and all sessions can be permanently deleted with exact confirmati
  await page.goto('http://127.0.0.1:8119/backtesting');
  await expect(page.getByRole('heading',{name:'Your practice desk.'})).toBeVisible();
  await expect(page.getByText('Historical data', {exact:true})).toHaveCount(0);
- await expect(page.locator('.bt-sessions-heading').getByRole('button')).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'New session',exact:true})).toBeEnabled();
  await expect(page.locator('.bt-sessions-footer').getByRole('button',{name:'Give feedback'})).toBeVisible();
  for (const name of ['Purge preview','Purge remaining']) {
   await page.getByRole('button',{name:'New session',exact:true}).click();

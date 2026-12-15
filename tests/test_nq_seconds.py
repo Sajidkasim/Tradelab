@@ -11,20 +11,38 @@ from webapp import nq_seconds
 
 def test_nq_seconds_only_list_indexed_dates_and_serve_compressed_bars(tmp_path, monkeypatch):
     monkeypatch.setattr(nq_seconds, 'ARCHIVE', tmp_path)
-    (tmp_path / 'manifest.json').write_text('{"version":1,"dates":["2025-01-06","2025-12-22"]}')
+    (tmp_path / 'manifest.json').write_text(
+        '{"version":1,"dates":["2025-12-22","2025-01-06","2025-01-06","2025-01-07","2025-02-30",null]}'
+    )
     raw = b'{"day":"2025-01-06","contract":"NQH5","bars":[[1736170200000,21000,21001,20999,21000.25,3]]}'
-    (tmp_path / '2025-01-06.json.gz').write_bytes(gzip.compress(raw))
+    indexed = tmp_path / '2025-01-06.json.gz'
+    indexed.write_bytes(gzip.compress(raw))
+    (tmp_path / '2025-01-07.json.gz').touch()
+    (tmp_path / '2025-02-30.json.gz').write_bytes(gzip.compress(raw))
     # A file on disk cannot be selected unless the published index includes it.
     (tmp_path / '2025-07-01.json.gz').write_bytes(gzip.compress(raw))
     app = FastAPI()
     nq_seconds.mount(app, SimpleNamespace(local=True), lambda: {'key': 'owner'})
     with TestClient(app) as client:
-        assert client.get('/api/backtesting/nq-1s/dates').json() == {'dates': ['2025-01-06', '2025-12-22']}
+        assert client.get('/api/backtesting/nq-1s/dates').json() == {'dates': ['2025-01-06']}
         response = client.get('/api/backtesting/nq-1s/day/2025-01-06')
         assert response.content == raw
         assert response.headers['content-encoding'] == 'gzip'
+        assert response.headers['cache-control'] == 'private, no-store'
+        assert client.get('/api/backtesting/nq-1s/day/2025-01-07').status_code == 404
         assert client.get('/api/backtesting/nq-1s/day/2025-07-01').status_code == 404
         assert client.get('/api/backtesting/nq-1s/day/2025-12-22').status_code == 404
+        replacement = tmp_path / '2025-12-22.json.gz'
+        replacement.write_bytes(gzip.compress(raw.replace(b'2025-01-06', b'2025-12-22')))
+        assert client.get('/api/backtesting/nq-1s/dates').json() == {'dates': ['2025-01-06', '2025-12-22']}
+        indexed.unlink()
+        assert client.get('/api/backtesting/nq-1s/dates').json() == {'dates': ['2025-12-22']}
+
+
+def test_invalid_archive_manifest_leaves_optional_replay_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(nq_seconds, 'ARCHIVE', tmp_path)
+    (tmp_path / 'manifest.json').write_text('[]')
+    assert nq_seconds.available_dates() == ()
 
 
 def test_nq_seconds_routes_are_private_and_local():
@@ -34,9 +52,11 @@ def test_nq_seconds_routes_are_private_and_local():
     app = FastAPI()
     nq_seconds.mount(app, SimpleNamespace(local=True), locked)
     assert TestClient(app).get('/api/backtesting/nq-1s/dates').status_code == 401
+    assert TestClient(app).get('/api/backtesting/nq-1s/day/2025-01-06').status_code == 401
     app = FastAPI()
     nq_seconds.mount(app, SimpleNamespace(local=False), lambda: {})
     assert TestClient(app).get('/api/backtesting/nq-1s/dates').status_code == 404
+    assert TestClient(app).get('/api/backtesting/nq-1s/day/2025-01-06').status_code == 404
 
 
 def test_archive_coverage_excludes_flagged_and_empty_days(tmp_path):

@@ -705,7 +705,7 @@ body:has(.backtesting-workspace){overflow:hidden}
 }
 .bt-second-calendar > button:disabled { opacity:.33; border-color:transparent; cursor:default; }
 .bt-second-calendar > button:focus-visible { outline:2px solid var(--desk-focus); outline-offset:1px; }
-.bt-second-chart { display:block; width:100%; border:1px solid var(--desk-border); border-radius:8px; background:var(--desk-page); }
+.bt-second-chart { display:block; width:100%; height:237px; border:1px solid var(--desk-border); border-radius:8px; background:var(--desk-page); }
 .bt-second-chart text { font:11px system-ui; fill:var(--desk-muted); }
 .bt-second-gridline { stroke:var(--desk-border); }
 .bt-second-up { fill:#27ad84; stroke:#27ad84; }

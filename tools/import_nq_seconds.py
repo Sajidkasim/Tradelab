@@ -8,7 +8,6 @@ from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import databento
 import pandas as pd
 
 PRICES = ['open', 'high', 'low', 'close']
@@ -72,6 +71,8 @@ def days(store, approved):
 
 
 def build(source, target):
+    import databento
+
     approved = allowed_days(source.with_name('coverage-by-day.csv'))
     store = databento.DBNStore.from_file(source)
     metadata = store.metadata
