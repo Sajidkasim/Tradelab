@@ -17,10 +17,11 @@ export function timeframeLabel(value){
 }
 export function validTimeframe(value){return ['1D','1W','1M'].includes(value)||/^\d+$/.test(String(value))&&Number(value)>=1&&Number(value)<=720}
 export function savedTimeframes(raw, allowSeconds=false){
+ const defaults=allowSeconds?[...SECOND_TIMEFRAMES,...CHART_TIMEFRAMES.map(x=>x.value)]:CHART_TIMEFRAMES.map(x=>x.value);
  try{const values=JSON.parse(raw);if(!Array.isArray(values))throw Error();
  const valid=[...new Set(values.filter(v=>typeof v==='string'&&(validTimeframe(v)||allowSeconds&&isSecondTimeframe(v))).map(v=>(/^\d+$/.test(v)?String(Number(v)):v)))].slice(0,allowSeconds?16:10);
- return valid.length?valid:CHART_TIMEFRAMES.map(x=>x.value);
- }catch{return CHART_TIMEFRAMES.map(x=>x.value)}
+ return valid.length?valid:defaults;
+ }catch{return defaults}
 }
 
 const nyClock=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});

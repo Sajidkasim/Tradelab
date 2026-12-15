@@ -91,11 +91,12 @@ def test_daily_history_joins_minute_context_and_only_revealed_seconds():
 
     def previous(before, cutoff, limit, after):
         assert cutoff == midnight - 60_000
-        return {'bars': [older, overnight]}
+        return {'bars': [older, overnight], 'exhausted': False}
 
     result = nq_seconds.chart_window([revealed, hidden], '1D', midnight + 1, midnight, 100, None,
                                      minute_history=previous)
     assert result['bars'] == [older, dict(time=earlier_bucket, open=99, high=104, low=98, close=103, volume=23)]
+    assert result['exhausted'] is False
 
 
 def test_second_history_pages_into_an_earlier_archive_day():

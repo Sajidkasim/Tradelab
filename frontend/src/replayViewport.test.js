@@ -1,5 +1,5 @@
 import {test,expect,vi} from 'vitest';
-import {installFreeReplayNavigation,holdReplayViewport,replayProjector,captureReplayView,restoreReplayView} from './replayViewport';
+import {installFreeReplayNavigation,holdReplayViewport,replayProjector,captureReplayView,restoreReplayView,scrollReplayToLatest} from './replayViewport';
 function setup({width=1200,scale=1,min=2,max=40}={}){
  const listeners=new Map(),host={addEventListener:vi.fn((name,cb)=>listeners.set(name,cb)),removeEventListener:vi.fn(),getBoundingClientRect:()=>({left:0}),clientHeight:600};
  const price={manualScale:{min:100,max:120}},viewport={barSpacing:8,rightOffset:-200};
@@ -87,4 +87,16 @@ test('repeated wheel input at the zoom floor does not re-anchor or emit more zoo
  const event={target:{tagName:'CANVAS'},clientX:600,deltaY:1000,deltaX:0,deltaMode:0,preventDefault:vi.fn(),stopImmediatePropagation:vi.fn()};
  for(let i=0;i<50;i++)h.listeners.get('wheel')(event);
  expect(h.native.zoomTo).not.toHaveBeenCalled();h.release();
+});
+test('scrollReplayToLatest lands at default rightOffset and clears manual vertical scale on session jump',()=>{
+ const h=setup();
+ h.native.scene={panes:new Map([['price',h.price]])};
+ scrollReplayToLatest(h.chart,{resetPriceScale:false});
+ expect(h.viewport).toEqual({barSpacing:8,rightOffset:6});
+ expect(h.price.manualScale).toEqual({min:100,max:120});
+ h.viewport.rightOffset=-500;
+ scrollReplayToLatest(h.chart,{resetPriceScale:true});
+ expect(h.viewport).toEqual({barSpacing:8,rightOffset:6});
+ expect(h.price.manualScale).toBeNull();
+ h.release();
 });

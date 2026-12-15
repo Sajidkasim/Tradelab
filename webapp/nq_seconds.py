@@ -127,6 +127,7 @@ def chart_window(bars, timeframe, before, cutoff, limit, after, *, archive_days=
 
     current_day = datetime.fromtimestamp(bars[0]['time'] / 1000, timezone.utc).date().isoformat()
     current = candles_for(bars)
+    previous_exhausted = True
     if timeframe.endswith('S') and read_day:
         earlier_days = [day for day in archive_days if day < current_day
                         and utc_midnight(day) < before
@@ -147,8 +148,9 @@ def chart_window(bars, timeframe, before, cutoff, limit, after, *, archive_days=
         boundary = utc_midnight(current_day)
         if (after is None and len(current) <= limit) or (after is not None and after < boundary):
             previous = minute_history(before, boundary - 60_000, limit + 2, after)
+            previous_exhausted = previous.get('exhausted', True)
             current = merge_candles(previous['bars'], current)
     selected = current[-limit:] if after is None else current[:limit]
     return {'bars': selected,
             'earliest': bars[0]['time'], 'latest': bars[-1]['time'], 'replay_time': cutoff,
-            'exhausted': len(current) <= limit, 'timezone': 'America/New_York'}
+            'exhausted': len(current) <= limit and previous_exhausted is not False, 'timezone': 'America/New_York'}

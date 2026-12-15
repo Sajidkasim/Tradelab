@@ -35,6 +35,8 @@ const chartTheme = mode => ({
 const drawingTools = ['trendline', 'hline', 'hray', 'box', 'fibretracement', 'text', 'position'];
 const popular = ['sma', 'ema', 'vwap', 'rsi', 'macd', 'bb', 'atr'];
 const validWatermarkColor = value => typeof value === 'string' && /^#(?:[\da-f]{6}|[\da-f]{8})$/i.test(value);
+const priceDecimalsFor = sym => sym === 'XAUUSD' ? 3 : ['EURUSD','GBPUSD'].includes(sym) ? 5 : 2;
+const pad2 = n => String(n).padStart(2, '0');
 
 export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
   const drawingGeometry=useRef(null);
@@ -151,12 +153,32 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       unsubscribers.push(chart.on('indicator:visibility',({id,visible})=>{visibility.current.remember(id,visible);visibility.current.apply(chart,selection.current.timeframe)}));
       unsubscribers.push(chart.on('indicator:error', ({error}) => {if (alive) setError(error.message)}));
       await chart.ready();
-      chart.setLocale({locale:'en-GB',hourCycle:'h23'});
+      chart.setLocale({
+        locale:'en-GB',
+        hourCycle:'h23',
+        formatters:{
+          timeTick(ms,ctx){
+            if(ctx.unit!=='second')return ctx.fallback();
+            const wall=new Date(ms+(ctx.offsetMs??0));
+            return `${pad2(wall.getUTCHours())}:${pad2(wall.getUTCMinutes())}:${pad2(wall.getUTCSeconds())}`;
+          },
+          timeStamp(ms,ctx){
+            if(!ctx.withTime||!isSecondTimeframe(selection.current.timeframe))return ctx.fallback();
+            const fallback=ctx.fallback();
+            try{return fallback.replace(/\b\d{2}:\d{2}\b/,clockParts(ms,ctx.timeZone||'UTC').time)}
+            catch{return fallback}
+          },
+          price(value,ctx){
+            if(ctx.mode!=='price'||ctx.surface==='drawing'||!Number.isFinite(value))return ctx.fallback();
+            return value.toFixed(Math.max(ctx.decimals??0,priceDecimalsFor(selection.current.symbol)));
+          },
+        },
+      });
       if (!alive) return;
       const config = chart.renderer.getConfig();
       if (config) chart.renderer.applyConfig({...config, timeScale: {...config.timeScale, timezone: clockZone}});
       chart.renderer.setSettingsSections([{title:'Replay',placement:'symbol',rows:[
-        {kind:'toggle',label:'Timeframe watermark',get:()=>watermarkValue.current,set:value=>{setWatermark(value);dirtyLayout()}},
+        {kind:'toggle',label:'Timeframe watermark',get:()=>watermarkValue.current,set:value=>{watermarkValue.current=value;setWatermark(value);dirtyLayout()}},
         {kind:'color',label:'Watermark colour & opacity',
           get:()=>{
             if (watermarkColorRef.current) return watermarkColorRef.current;
@@ -170,10 +192,30 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
             dirtyLayout();
           },
         },
-        {kind:'toggle',label:'1-minute watermark',get:()=>minuteWatermarkRef.current['1']!==false,set:value=>{setMinuteWatermarks(v=>({...v,'1':value}));dirtyLayout()}},
-        {kind:'toggle',label:'5-minute watermark',get:()=>minuteWatermarkRef.current['5']!==false,set:value=>{setMinuteWatermarks(v=>({...v,'5':value}));dirtyLayout()}},
+        {kind:'toggle',label:'1-minute watermark',get:()=>minuteWatermarkRef.current['1']!==false,set:value=>{minuteWatermarkRef.current={...minuteWatermarkRef.current,'1':value};setMinuteWatermarks(minuteWatermarkRef.current);dirtyLayout()}},
+        {kind:'toggle',label:'5-minute watermark',get:()=>minuteWatermarkRef.current['5']!==false,set:value=>{minuteWatermarkRef.current={...minuteWatermarkRef.current,'5':value};setMinuteWatermarks(minuteWatermarkRef.current);dirtyLayout()}},
       ]}]);
       if(layout.config)chart.renderer.applyConfig({...layout.config,timeScale:{...layout.config.timeScale,timezone:clockZone}});
+      const native=chart.renderer.renderer;
+      if(typeof native?.factoryResetDocument==='function'){
+        const baseReset=native.factoryResetDocument.bind(native);
+        native.factoryResetDocument=factory=>{
+          const doc=baseReset(factory);
+          watermarkValue.current=true;setWatermark(true);
+          watermarkColorRef.current=null;setWatermarkColor(null);
+          minuteWatermarkRef.current={'1':true,'5':true};setMinuteWatermarks(minuteWatermarkRef.current);
+          setClockZone('America/New_York');
+          dirtyLayout();
+          return {...doc,timeScale:{...doc.timeScale,timezone:'America/New_York'}};
+        };
+      }
+      if(typeof chart.renderer.onConfigChanged==='function'){
+        unsubscribers.push(chart.renderer.onConfigChanged(()=>{
+          const nextZone=chart.renderer.getConfig()?.timeScale?.timezone;
+          if(REPLAY_ZONES.some(zone=>zone.value===nextZone))setClockZone(currentZone=>currentZone===nextZone?currentZone:nextZone);
+          dirtyLayout();
+        }));
+      }
       chart.drawings.setToolTemplates(layout.drawingTemplates||{});chart.drawings.setToolDefaults(layout.drawingDefaults||{});chart.drawings.setFavorites(layout.drawingToolFavorites||[]);
       chart.drawings.setStayMode(false);
       chart.drawings.setTool(drawingTool.current);
@@ -185,7 +227,6 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       for(const item of layout.studies||[])if(item.type&&item.type!=='volume'){const h=chart.addNativeIndicator(item.type,{inputs:item.inputs||{}});visibility.current.rules.set(h.id,{maximum:item.maximum||'',visible:item.visible!==false})}
       visibility.current.apply(chart,current.timeframe);
       setPriceScale(chart.renderer.getConfig().priceScale);
-      const native=chart.renderer.renderer;
       // Clamp saved zoom before the first projection, while retaining horizontal pan.
       unsubscribers.push(installFreeReplayNavigation(chart,host.current,()=>{edgeNavigation.current++;clearTimeout(edgeTimer.current);edgeTimer.current=setTimeout(()=>loadEdge(chart),150)}));
       if(layout.viewport&&native?.applyViewport)native.applyViewport(layout.viewport);
@@ -263,7 +304,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     if(same){setBusy(false);return}
     const currentView=captureReplayView(chart);symbolViews.current.set(previousSymbol,currentView);
     const snapshot=previousSymbol===wanted?currentView:symbolViews.current.get(wanted)||({...currentView,price:null});
-    historyFeed.current.anchor=snapshot?.to??null;
+    historyFeed.current.anchor=snapshot?.tail?null:(snapshot?.to??null);
     marketRequest.current={symbol:wanted,timeframe};
     const switchStarted=performance.now();
     marketSettled.current=historyFeed.current.initial(symbol,timeframe).then(()=>{if(selection.current.symbol!==symbol||selection.current.timeframe!==timeframe)return;drawingGeometry.current?.trace?.('before');return chart.setMarket({symbol:wanted,timeframe})}).then(()=>{
@@ -443,7 +484,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     .sort((a,b) => (popular.includes(a.type) ? 0 : 1) - (popular.includes(b.type) ? 0 : 1) || a.title.localeCompare(b.title));
 
   const latestBar = bars.length ? bars[bars.length - 1] : null;
-  const priceDecimals = symbol === 'XAUUSD' ? 3 : ['EURUSD','GBPUSD'].includes(symbol) ? 5 : 2;
+  const priceDecimals = priceDecimalsFor(symbol);
   const barUp = latestBar ? latestBar.close >= latestBar.open : true;
   const barDelta = latestBar ? latestBar.close - latestBar.open : 0;
 
@@ -454,13 +495,13 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         <a className="bt-brand" href="/" aria-label="PrimusTrader home"><Compass size={17}/><span>PRIMUS</span></a>
       </div>
 
-      <div className="bt-tb-group">
+      <div className="bt-tb-group bt-tb-timeframes">
         {Object.keys(sample.markets).length>1 && <div className="bt-market"><Select label="Market" values={Object.keys(sample.markets)} value={symbol} disabled={!ready || busy} onChange={e => setSymbol(e.target.value)}/></div>}
         <SlidingSelection className="bt-timeframes" value={timeframe} role="group" aria-label="Chart timeframe">
           {shortcuts.map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
             aria-pressed={timeframe === value} onClick={() => setTimeframe(value)}>{timeframeLabel(value)}</button>)}
-          <button className="bt-tf-add" aria-label="Manage timeframes" title="Save your timeframe shortcuts" onClick={()=>{setPlaying(false);setTimeframeEditor([...shortcuts]);setTimeframeError('')}}><Plus size={14}/></button>
         </SlidingSelection>
+        <button type="button" className="bt-tf-add" aria-label="Manage timeframes" title="Save your timeframe shortcuts" onClick={()=>{setPlaying(false);setTimeframeEditor([...shortcuts]);setTimeframeError('')}}><Plus size={14}/></button>
       </div>
 
       <div className="bt-tb-group">

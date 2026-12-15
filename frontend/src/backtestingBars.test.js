@@ -26,9 +26,13 @@ it('rejects unsupported resolutions and unordered or duplicate timestamps',()=>{
 });
 
 it('supports custom minute/hour buckets and safely restores saved choices',async()=>{
- const {savedTimeframes,timeframeLabel}=await import('./backtestingBars');
+ const {savedTimeframes,timeframeLabel,SECOND_TIMEFRAMES}=await import('./backtestingBars');
  expect(savedTimeframes('bad')).not.toContain('2');
+ expect(savedTimeframes('bad',true).slice(0,4)).toEqual(SECOND_TIMEFRAMES);
+ expect(savedTimeframes('[]',true).slice(0,4)).toEqual(SECOND_TIMEFRAMES);
+ expect(savedTimeframes('["10S","3","90","90","1D",0]',true)).toEqual(['10S','3','90','1D']);
  expect(savedTimeframes('["3","90","90","1D",0]')).toEqual(['3','90','1D']);
+ expect(timeframeLabel('10S')).toBe('10s');
  expect(timeframeLabel('120')).toBe('2h');expect(timeframeLabel('90')).toBe('90m');
  const result=aggregateMinuteBars(bars,'3');expect(result[0].volume).toBe(25);
  expect(()=>aggregateMinuteBars(bars,'0')).toThrow();expect(aggregateMinuteBars(bars,'1D')).toHaveLength(1);

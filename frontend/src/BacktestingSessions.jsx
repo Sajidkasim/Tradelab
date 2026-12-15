@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
-import {Play,Plus,ArrowUpRight,FlaskConical,CalendarDays,Trash2} from 'lucide-react';
+import {Play,Plus,ArrowUpRight,FlaskConical,CalendarDays,Trash2,ChevronDown} from 'lucide-react';
 import {WorkspaceEntrance} from './PrimusSignIn';
 import {api,setCsrf} from './api';
 import {getCached,getCachedSession,setCached} from './routeCache';
@@ -371,7 +371,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
       <Field label="Starting capital ($)"><input required type="number" min="1" max="1000000000" step="0.01" value={form.capital} onChange={e=>change('capital',e.target.value)}/></Field>
     </div>
   </section>
-  <details className="disclosure"><summary>Costs & fill rules</summary><div className="stack"><div className="form-grid two"><Field label="Commission per contract / side ($)"><input required type="number" min="0" max="100" step="0.01" value={form.commission} onChange={e=>change('commission',e.target.value)}/></Field><Field label="Slippage (ticks)"><input required type="number" min="0" max="20" step="1" value={form.slippage} onChange={e=>change('slippage',e.target.value)}/></Field></div><small>Market orders fill at the next {form.one_second?'one-second':'one-minute'} open. Stop loss wins if both stop and target touch in a candle. Intrabar entries cannot claim an ambiguous same-candle target. Positions stay open across days until you close them or a stop or target is reached. No exchange margin or liquidation model is applied.</small></div></details>
+  <details className="disclosure"><summary>Costs &amp; fill rules <ChevronDown size={15} aria-hidden="true"/></summary><div className="stack"><div className="form-grid two"><Field label="Commission per contract / side ($)"><input required type="number" min="0" max="100" step="0.01" value={form.commission} onChange={e=>change('commission',e.target.value)}/></Field><Field label="Slippage (ticks)"><input required type="number" min="0" max="20" step="1" value={form.slippage} onChange={e=>change('slippage',e.target.value)}/></Field></div><small>Market orders fill at the next {form.one_second?'one-second':'one-minute'} open. Stop loss wins if both stop and target touch in a candle. Intrabar entries cannot claim an ambiguous same-candle target. Positions stay open across days until you close them or a stop or target is reached. No exchange margin or liquidation model is applied.</small></div></details>
   </fieldset>
   {busy&&<p role="status">Preparing your candles…</p>}{error&&<Notice error>{error}</Notice>}
   <div className="settings-actions"><Button type="submit" variant="primary" busy={busy} disabled={!tradingDates.includes(form.day)}>Open session <ArrowUpRight size={16}/></Button><Button type="button" disabled={busy} onClick={()=>setForm(null)}>Cancel</Button></div>

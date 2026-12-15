@@ -48,6 +48,17 @@ export function replaceReplayHistory(chart,bars){
  const core=chart.orchestrator;if(!core?.setBarSeries)throw Error('This Vela version does not support paged history.');
  const saved=captureReplayView(chart);if(saved)saved.tail=false;core.setBarSeries(bars,{preserveView:true});restoreReplayView(chart,saved);core.notifySessionsBars('backfill');
 }
+export function scrollReplayToLatest(chart,{resetPriceScale=false}={}){
+ const native=chart?.renderer?.renderer;
+ const viewport=native?.coords?.getViewport?.();
+ if(viewport&&typeof native.applyViewport==='function'){
+  const price=native.scene?.panes?.get('price');
+  if(resetPriceScale&&price)price.manualScale=null;
+  applyStableViewport(native,{...viewport,rightOffset:6});
+  return;
+ }
+ chart?.panBy?.(10000);
+}
 export function installFreeReplayNavigation(chart,host,onNavigate=()=>{}){
  const n=chart.renderer?.renderer;if(!n?.clampViewport)return ()=>{};
  const clamp=n.clampViewport,begin=n.beginPricePan;

@@ -1,5 +1,5 @@
-import React, {useMemo, useState} from 'react';
-import {Button, Field} from './components';
+import React, {useId, useMemo, useState} from 'react';
+import {Button} from './components';
 
 const utcDay = new Intl.DateTimeFormat('en-GB', {dateStyle: 'long', timeZone: 'UTC'});
 const utcMonth = new Intl.DateTimeFormat('en-GB', {month: 'long', year: 'numeric', timeZone: 'UTC'});
@@ -11,6 +11,7 @@ function moveMonth(month, offset) {
 }
 
 export default function BacktestingDatePicker({dates, month, setMonth, day, selectDate}) {
+  const inputId = useId();
   const available = useMemo(() => new Set(dates), [dates]);
   const [draft, setDraft] = useState(null);
   const [dateError, setDateError] = useState('');
@@ -58,11 +59,12 @@ export default function BacktestingDatePicker({dates, month, setMonth, day, sele
     }
   }
   return <div className="bt-date-picker" role="group" aria-label="Trading date">
-    <div className="bt-date-toolbar">
-      <Button type="button" aria-label="Previous month" disabled={month <= firstMonth}
-        onClick={() => browseMonth(moveMonth(month, -1))}>←</Button>
-      <Field label="UTC date or month">
-        <input type="text" placeholder="YYYY-MM-DD or YYYY-MM" autoComplete="off" spellCheck={false} maxLength={10}
+    <div className="field bt-date-field">
+      <label htmlFor={inputId}>UTC date or month</label>
+      <div className="bt-date-toolbar">
+        <Button type="button" aria-label="Previous month" disabled={month <= firstMonth}
+          onClick={() => browseMonth(moveMonth(month, -1))}>←</Button>
+        <input id={inputId} type="text" placeholder="YYYY-MM-DD or YYYY-MM" autoComplete="off" spellCheck={false} maxLength={10}
           value={draft ?? (day || month)} aria-invalid={Boolean(dateError)}
           onChange={event => editDate(event.target.value)}
           onKeyDown={event => {
@@ -70,9 +72,9 @@ export default function BacktestingDatePicker({dates, month, setMonth, day, sele
             event.preventDefault();
             if (!day && draft && !dateError && draft !== month) setDateError('Enter YYYY-MM-DD or YYYY-MM.');
           }}/>
-      </Field>
-      <Button type="button" aria-label="Next month" disabled={month >= lastMonth}
-        onClick={() => browseMonth(moveMonth(month, 1))}>→</Button>
+        <Button type="button" aria-label="Next month" disabled={month >= lastMonth}
+          onClick={() => browseMonth(moveMonth(month, 1))}>→</Button>
+      </div>
     </div>
     {dateError && <small role="status">{dateError}</small>}
     <div className="bt-date-calendar" role="group" aria-label={utcMonth.format(first)}>
