@@ -1,9 +1,8 @@
 import gzip
 from datetime import date
+from hashlib import sha256
+from io import BytesIO
 from types import SimpleNamespace
-
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
 
 from tools.import_nq_seconds import active_contract, allowed_days, dated_instrument
 from webapp import nq_seconds
@@ -21,22 +20,15 @@ def test_nq_seconds_only_list_indexed_dates_and_serve_compressed_bars(tmp_path, 
     (tmp_path / '2025-02-30.json.gz').write_bytes(gzip.compress(raw))
     # A file on disk cannot be selected unless the published index includes it.
     (tmp_path / '2025-07-01.json.gz').write_bytes(gzip.compress(raw))
-    app = FastAPI()
-    nq_seconds.mount(app, SimpleNamespace(local=True), lambda: {'key': 'owner'})
-    with TestClient(app) as client:
-        assert client.get('/api/backtesting/nq-1s/dates').json() == {'dates': ['2025-01-06']}
-        response = client.get('/api/backtesting/nq-1s/day/2025-01-06')
-        assert response.content == raw
-        assert response.headers['content-encoding'] == 'gzip'
-        assert response.headers['cache-control'] == 'private, no-store'
-        assert client.get('/api/backtesting/nq-1s/day/2025-01-07').status_code == 404
-        assert client.get('/api/backtesting/nq-1s/day/2025-07-01').status_code == 404
-        assert client.get('/api/backtesting/nq-1s/day/2025-12-22').status_code == 404
-        replacement = tmp_path / '2025-12-22.json.gz'
-        replacement.write_bytes(gzip.compress(raw.replace(b'2025-01-06', b'2025-12-22')))
-        assert client.get('/api/backtesting/nq-1s/dates').json() == {'dates': ['2025-01-06', '2025-12-22']}
-        indexed.unlink()
-        assert client.get('/api/backtesting/nq-1s/dates').json() == {'dates': ['2025-12-22']}
+    assert nq_seconds.available_dates() == ('2025-01-06',)
+    data, digest = nq_seconds.read_history('2025-01-06', SimpleNamespace(local=True), None)
+    assert len(digest) == 64
+    assert data['markets']['NQ']['bars'][0]['close'] == 21000.25
+    replacement = tmp_path / '2025-12-22.json.gz'
+    replacement.write_bytes(gzip.compress(raw.replace(b'2025-01-06', b'2025-12-22')))
+    assert nq_seconds.available_dates() == ('2025-01-06', '2025-12-22')
+    indexed.unlink()
+    assert nq_seconds.available_dates() == ('2025-12-22',)
 
 
 def test_invalid_archive_manifest_leaves_optional_replay_unavailable(tmp_path, monkeypatch):
@@ -45,18 +37,38 @@ def test_invalid_archive_manifest_leaves_optional_replay_unavailable(tmp_path, m
     assert nq_seconds.available_dates() == ()
 
 
-def test_nq_seconds_routes_are_private_and_local():
-    def locked():
-        raise HTTPException(401)
+def test_hosted_archive_available_only_to_owner(monkeypatch):
+    monkeypatch.setattr(nq_seconds, 'hosted_index', lambda: {'2025-01-06': '0' * 64})
+    config = SimpleNamespace(local=False, replay_enabled=True, r2_ready=True)
+    assert nq_seconds.replay_available(config, {'key': 'owner'})
+    assert not nq_seconds.replay_available(config, {'key': 'other'})
 
-    app = FastAPI()
-    nq_seconds.mount(app, SimpleNamespace(local=True), locked)
-    assert TestClient(app).get('/api/backtesting/nq-1s/dates').status_code == 401
-    assert TestClient(app).get('/api/backtesting/nq-1s/day/2025-01-06').status_code == 401
-    app = FastAPI()
-    nq_seconds.mount(app, SimpleNamespace(local=False), lambda: {})
-    assert TestClient(app).get('/api/backtesting/nq-1s/dates').status_code == 404
-    assert TestClient(app).get('/api/backtesting/nq-1s/day/2025-01-06').status_code == 404
+
+def test_hosted_second_candles_use_private_storage_and_hide_future_prices(monkeypatch):
+    day = '2025-01-06'
+    time = 1736170200000
+    body = gzip.compress(
+        b'{"day":"2025-01-06","contract":"NQH5","bars":'
+        b'[[1736170200000,21000,21001,20999,21000,3],'
+        b'[1736170201000,21000,21002,20999,21001,4],'
+        b'[1736170204000,21001,21025,21001,21025,5]]}'
+    )
+    digest = sha256(body).hexdigest()
+    monkeypatch.setattr(nq_seconds, 'hosted_index', lambda: {day: digest})
+
+    def get_object(*, Bucket, Key):
+        assert Bucket == 'private'
+        assert Key == nq_seconds.object_key(day, digest)
+        return {'Body': BytesIO(body)}
+
+    config = SimpleNamespace(local=False, r2_bucket='private')
+    storage = SimpleNamespace(client=SimpleNamespace(get_object=get_object))
+    data, returned_digest = nq_seconds.read_history(day, config, storage)
+    assert returned_digest == digest
+    bars = data['markets']['NQ']['bars']
+    window = nq_seconds.chart_window(bars, '5S', time + 1001, time + 1000, 750, None)
+    assert window['bars'] == [{'time': time, 'open': 21000, 'high': 21002,
+                               'low': 20999, 'close': 21001, 'volume': 7}]
 
 
 def test_archive_coverage_excludes_flagged_and_empty_days(tmp_path):

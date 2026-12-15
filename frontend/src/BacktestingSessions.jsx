@@ -10,7 +10,7 @@ import ReplayEconomicCalendar from './ReplayEconomicCalendar';
 import {clockParts} from './replayClock';
 import ReplayClosePosition from './ReplayClosePosition';
 import BacktestingChart from './BacktestingChart';
-import NqSecondReplay from './NqSecondReplay';
+import NqSecondDatePicker from './NqSecondDatePicker';
 import Feedback from './Feedback';
 import compassLogo from '../../assets/primus-compass.png';
 import {prepareReplayCharts} from './prepareReplayCharts';
@@ -80,7 +80,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  const [listing,setListing]=useState(()=>getCached('/backtesting/sessions')),[active,setActive]=useState(null),[cursor,setCursor]=useState(0);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState(null);
  const [selectedSessions,setSelectedSessions]=useState([]);
- const [showNqSeconds,setShowNqSeconds]=useState(false);
+ const [secondMonth,setSecondMonth]=useState('');
  const [purging,setPurging]=useState(null),[purgeName,setPurgeName]=useState('');
  const [paneCount,setPaneCount]=useState(1);
  const twoCharts=paneCount>1;
@@ -145,7 +145,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   ].map(([id,layout,fallback])=>({...layout,id,
    drawingRevision:data.drawing_revisions?.[id],
    symbol:available.includes(layout?.symbol)?layout.symbol:fallback||data.session.root,
-   timeframe:layout?.timeframe||'1',
+   timeframe:data.session.one_second?(layout?.timeframe||'1S'):(layout?.timeframe||'1'),
   }));
   setChartWorkspace({charts,activeChartId:charts.slice(0,count).some(pane=>pane.id===group.activeChartId)?group.activeChartId:'primary',syncCrosshair:Boolean(group.syncCrosshair),syncIntervals:Boolean(group.syncIntervals)});
   manualCursor.current=null;
@@ -228,6 +228,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  async function resume(id){const ticket=++openingTicket.current;setOpeningStage('Fetching saved session…');setOpening(true);setBusy(true);setError('');try{await opened(await api(`/backtesting/sessions/${id}`),ticket)}catch(e){setError(e.message);setOpening(false)}finally{setBusy(false)}}
  async function create(event){event.preventDefault();
   const {paneCount,...values}=form;
+  if(values.one_second&&!values.day)return;
   const comparison_charts=values.comparison_charts.slice(0,paneCount-1);
   if(comparison_charts.some(symbol=>!comparisonMarkets.includes(symbol))){setError('Choose comparison markets available for this date.');return}
   const ticket=++openingTicket.current;setOpeningStage('Creating replay session…');setBusy(true);setError('');try{const data=await api('/backtesting/sessions',{method:'POST',body:{...values,comparison_charts,capital:Number(form.capital),commission:Number(form.commission),slippage:Number(form.slippage)}});await opened(data,ticket);setForm(null)}catch(e){setError(e.message)}finally{setBusy(false)}}
@@ -250,12 +251,13 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  if(active){
   const closeFrame=active.projection.frames[cursor-active.session.spec.start_cursor];
   const contractEnd=Boolean(rollover&&cursor===active.session.last_cursor);
-  const replayTime=active.sample.markets[active.session.root].bars[cursor].time+60000;
+  const dataEnd=Boolean(active.session.one_second&&cursor===active.session.last_cursor);
+  const replayTime=active.sample.markets[active.session.root].bars[cursor].time+(active.session.one_second?1000:60000);
   const visiblePanes=chartWorkspace.charts.slice(0,paneCount);
   const selectedPane=visiblePanes.find(pane=>pane.id===chartWorkspace.activeChartId);
   const tradingPane=selectedPane?.symbol===active.session.root?selectedPane.id:visiblePanes.find(pane=>pane.symbol===active.session.root)?.id;
   const selectPane=id=>setChartWorkspace(state=>state.activeChartId===id?state:{...state,activeChartId:id});
-  const common={tradingPane,closeTicket,rollover,contractEnd,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,session:active.session,projection:active.projection,cursor,onCursor:(at,manual)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at)}},onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
+  const common={tradingPane,closeTicket,rollover,contractEnd,dataEnd,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,session:active.session,projection:active.projection,cursor,onCursor:(at,manual)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at)}},onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
   return <>{opening&&loading}<div className={`backtesting-workspace bt-layout${zenMode?' bt-zen':''}`} inert={opening||undefined} style={opening?{position:"fixed",inset:0,visibility:"hidden"}:undefined}>
    <div className="bt-shared-toolbar" ref={setToolbarHost}/>
    {twoCharts&&<SlidingSelection className="bt-mobile-charts" value={chartWorkspace.activeChartId} role="group" aria-label="Show chart">
@@ -274,8 +276,8 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
    </div>
    <div className="bt-shared-playback" ref={setControlsHost}/>
   </div>
-   {closeTicket&&closeFrame?.position&&<ReplayClosePosition position={closeFrame.position} session={active.session} contractEnd={contractEnd}
-    disabled={busy||(cursor===active.session.last_cursor&&!active.session.next_day&&!closeFrame.position.partial_target)} onClose={()=>setCloseTicket(false)} onAction={action}/>}</>;
+   {closeTicket&&closeFrame?.position&&<ReplayClosePosition position={closeFrame.position} session={active.session} contractEnd={contractEnd} dataEnd={dataEnd}
+    disabled={busy||(!dataEnd&&cursor===active.session.last_cursor&&!active.session.next_day&&!closeFrame.position.partial_target)} onClose={()=>setCloseTicket(false)} onAction={action}/>}</>;
  }
 
  return <div className="pt-site bt-session-site"><PrimusHeader active="backtesting"/><main className="pt-wrap bt-sessions-page">
@@ -285,12 +287,8 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
       <h1>Your practice desk.</h1>
       <p>Replay a trading day and test your setups with a practice balance.</p>
     </div>
-    <div className="bt-second-toolbar">
-      {listing?.history.nq_one_second && <Button disabled={busy} onClick={()=>setShowNqSeconds(true)}>NQ · 1 sec</Button>}
-      <Button variant="primary" className="bt-new-session" disabled={!listing||busy} onClick={newSession}><Plus size={17}/>New session</Button>
-    </div>
+    <Button variant="primary" className="bt-new-session" disabled={!listing||busy} onClick={newSession}><Plus size={17}/>New session</Button>
   </header>
-  {showNqSeconds && <NqSecondReplay onClose={()=>setShowNqSeconds(false)}/>}
   {error&&!form&&<Notice error>{error} <Button onClick={()=>{setError('');setRetryOpening(n=>n+1)}}>Retry loading</Button></Notice>}
   {!listing?<p role="status">Loading your sessions…</p>:listing.sessions.length===0?<div className="bt-session-empty"><FlaskConical size={32}/><h2>Your first session starts here.</h2><p>Choose a market and date to start replaying.</p></div>:<section className="bt-saved-sessions" aria-label="Saved backtesting sessions"><h2>Recent sessions <span>{listing.sessions.length}</span></h2>{listing.sessions.map(item=>{const delta=(item.equity??item.capital)-item.capital;const pct=item.capital>0?(delta/item.capital)*100:0;const dir=delta>0.01?'is-up':delta<-0.01?'is-down':'is-flat';return <article className="bt-session-card" key={item.id}><input type="checkbox" aria-label={`Select ${item.name}`} checked={selectedSessions.includes(item.id)} onChange={e=>setSelectedSessions(ids=>e.target.checked?[...ids,item.id]:ids.filter(id=>id!==item.id))}/><div className="bt-session-symbol">{item.instrument}</div><div className="bt-session-info"><h3>{item.name}</h3><p><CalendarDays size={13}/>{item.day} · {clock(item.clock)} UTC · {item.finished?'Completed':'In progress'}</p><small>{item.closed} closed trades · Start {cash(item.capital)}</small></div><div className="bt-session-perf"><strong>{cash(item.equity)}</strong><span className={`bt-session-pnl ${dir}`}>{delta>0?'+':''}{cash(delta)} ({pct>=0?'+':''}{pct.toFixed(1)}%)</span></div><Button disabled={busy} onClick={()=>resume(item.id)}><Play size={15}/>{item.finished?'View':'Resume'}</Button><Button disabled={busy} aria-label={`Delete ${item.name}`} onClick={()=>confirmDelete([item])}><Trash2 size={16}/></Button></article>})}</section>}
   {listing && selectedSessions.length > 0 && <div className="bt-bulk-actions" role="group" aria-label="Session selection actions">
@@ -309,20 +307,34 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   <fieldset disabled={busy} className="bt-session-fields">
   <section className="bt-session-section" aria-labelledby="bt-market-heading">
     <h3 id="bt-market-heading">Market &amp; timing</h3>
-    <Select label="Trading market" values={listing.history.instruments.map(item=>({value:item.symbol,label:marketNames[item.symbol]||item.symbol}))}
-      value={form.instrument} onChange={e=>{
+    <Select label="Trading market" values={[
+      ...listing.history.instruments.map(item=>({value:item.symbol,label:marketNames[item.symbol]||item.symbol})),
+      ...(listing.history.nq_one_second_days?.length?[{value:'NQ-1S',label:'NQ · 1 sec'}]:[]),
+    ]}
+      value={form.one_second?'NQ-1S':form.instrument} onChange={e=>{
+        if(e.target.value==='NQ-1S'){
+          const dates=listing.history.nq_one_second_days;
+          const day=dates.includes(form.day)?form.day:dates.at(-1);
+          setSecondMonth(day.slice(0,7));
+          setForm(f=>({...f,instrument:'NQ',one_second:true,day,paneCount:1,
+            commission:listing.history.instruments.find(item=>item.symbol==='NQ').commission}));
+          return;
+        }
         const market=listing.history.instruments.find(item=>item.symbol===e.target.value);
-        setForm(f=>({...f,instrument:market.symbol,commission:market.commission,start_time:market.default_start||'13:30',
+        setForm(f=>({...f,one_second:false,start_time:(market.default_start||'13:30'),instrument:market.symbol,commission:market.commission,
           day:(f.day<(market.first_day||listing.history.first_day)||f.day>(market.last_day||listing.history.last_day))?(market.last_day||listing.history.sample_day):f.day}));
       }}/>
+    {form.one_second&&<small>One NQ chart and one UTC trading date per one-second session.</small>}
     {form.instrument==='MNQ'&&<small>10 MNQ match 1 NQ in dollar exposure per point. Scale out in whole micro contracts.</small>}
     <div className="form-grid two">
-      <Field label="Trading date"><input required type="date" min={selectedMarket?.first_day||listing.history.first_day}
-        max={selectedMarket?.last_day||listing.history.last_day} value={form.day} onInput={e=>change('day',e.target.value)} onChange={e=>change('day',e.target.value)}/></Field>
-      <Field label="Start time (UTC)"><input required type="time" value={form.start_time} onChange={e=>change('start_time',e.target.value)}/></Field>
+      {form.one_second?<NqSecondDatePicker dates={listing.history.nq_one_second_days} month={secondMonth}
+        setMonth={value=>{setSecondMonth(value);if(!form.day.startsWith(value))change('day','')}}
+        day={form.day} selectDate={value=>change('day',value)}/>:<Field label="Trading date"><input required type="date" min={selectedMarket?.first_day||listing.history.first_day}
+        max={selectedMarket?.last_day||listing.history.last_day} value={form.day} onInput={e=>change('day',e.target.value)} onChange={e=>change('day',e.target.value)}/></Field>}
+      <Field label="Start time (UTC)"><input required type="time" step={form.one_second?1:60} value={form.start_time} onChange={e=>change('start_time',e.target.value)}/></Field>
     </div>
   </section>
-  <section className="bt-session-section" aria-labelledby="bt-layout-heading">
+  {!form.one_second&&<section className="bt-session-section" aria-labelledby="bt-layout-heading">
     <h3 id="bt-layout-heading">Chart layout</h3>
     <SlidingSelection className="bt-layout-choices" value={form.paneCount} role="group" aria-labelledby="bt-layout-heading">
       {layoutChoices.map(({count,label})=><button className="bt-layout-choice" key={count} type="button" data-slide-value={count}
@@ -349,6 +361,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
         :'QQQ comparison is unavailable for this date.'}</small>}
     </>}
   </section>
+  }
   <section className="bt-session-section" aria-labelledby="bt-details-heading">
     <h3 id="bt-details-heading">Session details</h3>
     <div className="form-grid two">
@@ -356,9 +369,9 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
       <Field label="Starting capital ($)"><input required type="number" min="1" max="1000000000" step="0.01" value={form.capital} onChange={e=>change('capital',e.target.value)}/></Field>
     </div>
   </section>
-  <details className="disclosure"><summary>Costs & fill rules</summary><div className="stack"><div className="form-grid two"><Field label="Commission per contract / side ($)"><input required type="number" min="0" max="100" step="0.01" value={form.commission} onChange={e=>change('commission',e.target.value)}/></Field><Field label="Slippage (ticks)"><input required type="number" min="0" max="20" step="1" value={form.slippage} onChange={e=>change('slippage',e.target.value)}/></Field></div><small>Market orders fill at the next one-minute open. Stop loss wins if both stop and target touch in a candle. Intrabar entries cannot claim an ambiguous same-candle target. Positions stay open across days until you close them or a stop or target is reached. No exchange margin or liquidation model is applied.</small></div></details>
+  <details className="disclosure"><summary>Costs & fill rules</summary><div className="stack"><div className="form-grid two"><Field label="Commission per contract / side ($)"><input required type="number" min="0" max="100" step="0.01" value={form.commission} onChange={e=>change('commission',e.target.value)}/></Field><Field label="Slippage (ticks)"><input required type="number" min="0" max="20" step="1" value={form.slippage} onChange={e=>change('slippage',e.target.value)}/></Field></div><small>Market orders fill at the next {form.one_second?'one-second':'one-minute'} open. Stop loss wins if both stop and target touch in a candle. Intrabar entries cannot claim an ambiguous same-candle target. Positions stay open across days until you close them or a stop or target is reached. No exchange margin or liquidation model is applied.</small></div></details>
   </fieldset>
   {busy&&<p role="status">Preparing your candles…</p>}{error&&<Notice error>{error}</Notice>}
-  <div className="settings-actions"><Button type="submit" variant="primary" busy={busy}>Open session <ArrowUpRight size={16}/></Button><Button type="button" disabled={busy} onClick={()=>setForm(null)}>Cancel</Button></div>
+  <div className="settings-actions"><Button type="submit" variant="primary" busy={busy} disabled={!form.day}>Open session <ArrowUpRight size={16}/></Button><Button type="button" disabled={busy} onClick={()=>setForm(null)}>Cancel</Button></div>
  </form></Modal>}</div>;
 }

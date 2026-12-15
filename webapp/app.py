@@ -322,9 +322,8 @@ def create_app(config: Settings | None = None):
         request.session.clear()
         return {"ok": True}
 
-    from . import nq_seconds, replay_sessions
+    from . import replay_sessions
     replay_sessions.mount(app, config, workspace)
-    nq_seconds.mount(app, config, workspace)
     from . import journal_replay
     journal_replay.mount(app, config, workspace)
     from . import compound_edge, learning

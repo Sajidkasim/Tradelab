@@ -6,6 +6,9 @@ SESSION_HOUR=17
 CALENDAR_LABEL='New York 17:00 session (DST-aware); Monday trading week'
 FIELDS=('time','open','high','low','close','volume')
 def bucket(stamp,tf):
+    if tf in ('5S', '15S', '30S'):
+        seconds = int(tf[:-1]) * 1000
+        return stamp // seconds * seconds
     if tf=='240':
         from .replay_candles import ny_four_hour_open
         return ny_four_hour_open(stamp)

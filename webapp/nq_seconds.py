@@ -1,15 +1,45 @@
-"""Read-only local NQ one-second replay index."""
+"""Read-only NQ one-second replay from local files or the private hosted archive."""
+import gzip
+import hashlib
 import json
 import os
+import re
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from stat import S_ISREG
 
-from fastapi import Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import HTTPException
+from services.replay_chart_history import FIELDS, aggregate
+from botocore.exceptions import BotoCoreError, ClientError
 
 ARCHIVE = Path(__file__).resolve().parents[1] / 'data/private/nq-1s'
+HOSTED_INDEX = Path(__file__).with_name('nq_seconds_manifest.json')
+MAX_COMPRESSED_BYTES = 2 * 1024 * 1024
+
+
+def object_key(day, digest):
+    return f'primus-replay/nq-1s/v1/{day}/{digest}.json.gz'
+
+
+@lru_cache(maxsize=1)
+def hosted_index():
+    try:
+        index = json.loads(HOSTED_INDEX.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(index, dict) or index.get('version') != 1 or not isinstance(index.get('days'), dict):
+        return {}
+    return {day: digest for day, digest in sorted(index['days'].items())
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}', day)
+            and isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest)}
+
+
+def replay_available(config, member):
+    if config.local:
+        return bool(available_dates())
+    return (member['key'] == 'owner' and getattr(config, 'replay_enabled', False)
+            and getattr(config, 'r2_ready', False) and bool(hosted_index()))
 
 
 def _has_data(entry):
@@ -48,19 +78,41 @@ def available_dates():
         return ()
 
 
-def mount(app, config, workspace):
-    if not config.local:
-        return
+def read_history(day, config, storage):
+    if config.local:
+        if day not in available_dates():
+            raise ValueError('No NQ one-second data is available on this date.')
+        with (ARCHIVE / f'{day}.json.gz').open('rb') as stream:
+            body = stream.read(MAX_COMPRESSED_BYTES + 1)
+        digest = hashlib.sha256(body).hexdigest()
+    else:
+        digest = hosted_index().get(day)
+        if not digest:
+            raise ValueError('No NQ one-second data is available on this date.')
+        try:
+            stream = storage.client.get_object(
+                Bucket=config.r2_bucket, Key=object_key(day, digest))['Body']
+            try:
+                body = stream.read(MAX_COMPRESSED_BYTES + 1)
+            finally:
+                stream.close()
+        except (BotoCoreError, ClientError) as error:
+            raise HTTPException(503, 'The one-second archive is temporarily unavailable.') from error
+    if len(body) > MAX_COMPRESSED_BYTES or hashlib.sha256(body).hexdigest() != digest:
+        raise ValueError('The one-second candle file failed its integrity check.')
+    payload = json.loads(gzip.decompress(body))
+    market = {'contract': payload['contract'], 'bars': [dict(zip(FIELDS, row)) for row in payload['bars']]}
+    return {'history_version': 2, 'markets': {'NQ': market}}, digest
 
-    @app.get('/api/backtesting/nq-1s/dates')
-    def dates(member=Depends(workspace)):
-        return {'dates': available_dates()}
 
-    @app.get('/api/backtesting/nq-1s/day/{day}')
-    def candles(day: date, member=Depends(workspace)):
-        key = day.isoformat()
-        path = ARCHIVE / f'{key}.json.gz'
-        if key not in available_dates() or not _has_data(path):
-            raise HTTPException(404, 'No NQ one-second data is available on this date.')
-        return FileResponse(path, media_type='application/json',
-                            headers={'Content-Encoding': 'gzip', 'Cache-Control': 'private, no-store'})
+def chart_window(bars, timeframe, before, cutoff, limit, after):
+    rows = [tuple(bar[field] for field in FIELDS) for bar in bars if bar['time'] <= cutoff]
+    if timeframe == '1S':
+        candles = rows
+    else:
+        candles = aggregate(rows, timeframe)
+    eligible = [row for row in candles if row[0] < before and (after is None or row[0] > after)]
+    selected = eligible[-limit:] if after is None else eligible[:limit]
+    return {'bars': [dict(zip(FIELDS, row)) for row in selected],
+            'earliest': bars[0]['time'], 'latest': bars[-1]['time'], 'replay_time': cutoff,
+            'exhausted': len(eligible) <= limit, 'timezone': 'America/New_York'}

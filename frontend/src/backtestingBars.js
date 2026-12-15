@@ -8,6 +8,7 @@ export const CHART_TIMEFRAMES = [
 ];
 
 export function timeframeLabel(value){
+ if(/^(1|5|15|30)S$/.test(value))return value.toLowerCase();
  if(['1D','1W','1M'].includes(value))return value;
  const minutes=Number(value);return minutes%60===0?`${minutes/60}h`:`${minutes}m`;
 }
@@ -48,6 +49,7 @@ export function qqqRegularBucket(time,tf){
 }
 export function replayBucketOpen(time,timeframe){
  const tf=String(timeframe);
+ if(/^(1|5|15|30)S$/.test(tf)){const ms=Number(tf.slice(0,-1))*1000;return Math.floor(time/ms)*ms;}
  if(tf==='240')return nyFourHourOpen(time);
  if(!['1D','1W','1M'].includes(tf))return Math.floor(time/(Number(tf)*60000))*Number(tf)*60000;
  const p=Object.fromEntries(nyClock.formatToParts(time).map(x=>[x.type,x.value]));

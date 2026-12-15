@@ -35,7 +35,7 @@ const chartTheme = mode => ({
 const drawingTools = ['trendline', 'hline', 'hray', 'box', 'fibretracement', 'text', 'position'];
 const popular = ['sma', 'ema', 'vwap', 'rsi', 'macd', 'bb', 'atr'];
 
-export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
+export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
   const drawingGeometry=useRef(null);
   const [drawingEditor,setDrawingEditor]=useState(null);
   const [drawingMenu,setDrawingMenu]=useState(null);
@@ -58,6 +58,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   useEffect(()=>{if(closeTicket)setPlaying(false)},[closeTicket]);
   const timeline=sample.markets[session.root].bars;
   const replayTime=timeline[cursor].time;
+  const barMs=session.one_second?1000:60000;
   const confirmedFrame=projection.frames[cursor-session.spec.start_cursor];
   const [submittingOrder,setSubmittingOrder]=useState(null);
   const frame=submittingOrder?{...confirmedFrame,order:submittingOrder,ticket:{pending:true,reference:submittingOrder.price??timeline[cursor].close,side:submittingOrder.side,qty:submittingOrder.qty,stop_price:submittingOrder.stop??timeline[cursor].close,target_price:submittingOrder.target??timeline[cursor].close,stop_result:null,target_result:null}}:confirmedFrame;
@@ -272,7 +273,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       catch(error){if(error.detail?.code!=='contract_roll')setError(error.message)}
       return;
     }
-    onCursor(nextReplayCursor(timeline,cursor,Number(step)),true);
+    onCursor(nextReplayCursor(timeline,cursor,Number(step),barMs),true);
   }
   const playback=useRef(null),continuing=useRef(null);
   playback.current={enabled:playing&&canAdvance&&!closeTicket&&!secondary&&ready&&!busy&&!sessionBusy&&!saveError,speed,step,timeline,cursor,finished,nextDay:session.next_day,lastCursor:session.last_cursor,onCursor,onContinue};
@@ -293,7 +294,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       }
       // Multiple due ticks become a single React/chart update for this frame.
       let at=state.cursor;
-      for(let i=0;i<steps&&at<state.lastCursor;i++)at=nextReplayCursor(state.timeline,at,Number(state.step));
+      for(let i=0;i<steps&&at<state.lastCursor;i++)at=nextReplayCursor(state.timeline,at,Number(state.step),barMs);
       state.cursor=at;state.finished=at===state.lastCursor;
       state.onCursor(at);
     }});
@@ -428,8 +429,8 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
 
       <div className="bt-tb-group">
         {Object.keys(sample.markets).length>1 && <div className="bt-market"><Select label="Market" values={Object.keys(sample.markets)} value={symbol} disabled={!ready || busy} onChange={e => setSymbol(e.target.value)}/></div>}
-        <SlidingSelection className="bt-timeframes" value={timeframe} role="group" aria-label="Chart timeframe" title="Built from one-minute data. Second-based candles are not available.">
-          {shortcuts.map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
+        <SlidingSelection className="bt-timeframes" value={timeframe} role="group" aria-label="Chart timeframe">
+          {(session.one_second?['1S','5S','15S','30S',...shortcuts]:shortcuts).map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
             aria-pressed={timeframe === value} onClick={() => setTimeframe(value)}>{timeframeLabel(value)}</button>)}
           <button className="bt-tf-add" aria-label="Manage timeframes" title="Save your timeframe shortcuts" onClick={()=>{setPlaying(false);setTimeframeEditor([...shortcuts]);setTimeframeError('')}}><Plus size={14}/></button>
         </SlidingSelection>
@@ -442,11 +443,11 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </div>
 
       <div className="bt-tools">
-        <SlidingSelection className="bt-seg" value={paneCount} role="group" aria-label="Chart layout">
+        {!session.one_second&&<SlidingSelection className="bt-seg" value={paneCount} role="group" aria-label="Chart layout">
           <button type="button" data-slide-value={1} aria-label="Single chart" title="Single chart" aria-pressed={paneCount===1} onClick={()=>onLayoutCount(1)}>Ⅰ</button>
           <button type="button" data-slide-value={2} aria-label="Toggle two charts" title="Two charts" aria-pressed={paneCount===2} onClick={()=>onLayoutCount(paneCount===2?1:2)}>Ⅱ</button>
           <button type="button" data-slide-value={3} aria-label="Toggle three charts" title="Three charts" aria-pressed={paneCount===3} onClick={()=>onLayoutCount(paneCount===3?1:3)}>Ⅲ</button>
-        </SlidingSelection>
+        </SlidingSelection>}
         {twoCharts&&<button className="bt-icon" aria-label="Sync intervals" title={`Sync intervals (${chartGroup.syncIntervals?'On':'Off'})`} aria-pressed={chartGroup.syncIntervals} onClick={onToggleIntervals}><Link2 size={15}/></button>}
         {twoCharts&&<button className="bt-icon" aria-label="Sync crosshair" title={`Sync crosshair (${chartGroup.syncCrosshair?'On':'Off'})`} aria-pressed={chartGroup.syncCrosshair} onClick={onToggleCrosshair}><Crosshair size={15}/></button>}
         <span className="bt-toolbar-sep" aria-hidden="true"/>
@@ -491,12 +492,12 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       {ready&&!secondary&&<DrawingFavoritesBar chart={chartRef.current} position={favoriteBarPosition.current} onPosition={value=>{favoriteBarPosition.current=value;dirtyLayout()}}/>}
       {ready&&symbol!=='QQQ'&&<SessionRanges timeframe={timeframe} id={paneId} chart={chartRef.current} sample={sample} symbol={symbol} session={session} cursor={cursor} clock={replayTime} options={sessionRangeOptions}/>}
       {watermark&&minuteWatermarks[timeframe]!==false&&<div className="bt-timeframe-watermark" aria-label="Timeframe watermark">{timeframeName}</div>}
-      {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} manageAtRoll={contractEnd&&!sessionBusy} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}
+      {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} manageAtRoll={(contractEnd||dataEnd)&&!sessionBusy} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}
       {error && <div className="bt-error" role="alert"><span>{error}</span>{failedMarket.current&&<button onClick={()=>{failedMarket.current=null;setError('');setMarketVersion(n=>n+1)}}>Retry chart history</button>}<button aria-label="Dismiss chart message" onClick={() => setError('')}><X size={16}/></button></div>}
     </main>
-    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>{jumpToLatest.current=true;onCursor(at,true)}} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} canAdvance={canAdvance} rollover={rollover} contractEnd={contractEnd} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}
+    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>{jumpToLatest.current=true;onCursor(at,true)}} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} canAdvance={canAdvance} rollover={rollover} contractEnd={contractEnd||dataEnd} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}
     <footer className="bt-clock-footer">
-      <time dateTime={new Date(replayTime+60000).toISOString()} aria-label="Replay time">{clockParts(replayTime+60000,clockZone).day} · {replayClockLabel(replayTime+60000,clockZone)}</time>
+      <time dateTime={new Date(replayTime+barMs).toISOString()} aria-label="Replay time">{clockParts(replayTime+barMs,clockZone).day} · {replayClockLabel(replayTime+barMs,clockZone)}</time>
       {symbol==='QQQ'&&<Select label="QQQ trading session" value={qqqHours} disabled={!ready||busy}
         values={[{value:'rth',label:'Regular trading hours (RTH)'},{value:'extended',label:'Extended trading hours'}]}
         onChange={event=>{failedMarket.current=null;historyFeed.current.cancel();onPaneChange(paneId,{qqqHours:event.target.value})}}/>}

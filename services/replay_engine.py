@@ -1,4 +1,4 @@
-"""Deterministic practice fills on completed one-minute candles. No broker access.
+"""Deterministic practice fills on completed candles. No broker access.
 
 Orders are submitted after the visible bar and first become eligible on the next
 bar. Stops win ties. Intrabar entries cannot claim an ambiguous same-bar target.
@@ -166,13 +166,14 @@ def project(bars, spec, commands, *, compact=False):
                     if position['target'] is not None and (position['target']-price)*sign<0:
                         raise ValueError('The partial target must be at or before the final target.')
                 closing={'qty':qty,'price':price}
-            elif kind == 'close_at_roll':
+            elif kind in ('close_at_roll', 'close_at_data_end'):
                 if not position:
                     raise ValueError('There is no open position to close.')
                 # The server validates the boundary when accepting this action.
                 # Its saved exit stays at that candle when more history is appended.
                 sign = 1 if position['side'] == 'buy' else -1
-                exit_position(i, bar['close'] - slip * sign, 'contract roll')
+                reason = 'contract roll' if kind == 'close_at_roll' else 'end of data'
+                exit_position(i, bar['close'] - slip * sign, reason)
             elif kind=='cancel_partial':
                 if not closing or closing['price'] is None:
                     raise ValueError('There is no partial target to cancel.')
