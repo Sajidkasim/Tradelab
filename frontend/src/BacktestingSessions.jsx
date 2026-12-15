@@ -10,6 +10,7 @@ import ReplayEconomicCalendar from './ReplayEconomicCalendar';
 import {clockParts} from './replayClock';
 import ReplayClosePosition from './ReplayClosePosition';
 import BacktestingChart from './BacktestingChart';
+import NqSecondReplay from './NqSecondReplay';
 import Feedback from './Feedback';
 import compassLogo from '../../assets/primus-compass.png';
 import {prepareReplayCharts} from './prepareReplayCharts';
@@ -79,6 +80,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  const [listing,setListing]=useState(()=>getCached('/backtesting/sessions')),[active,setActive]=useState(null),[cursor,setCursor]=useState(0);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState(null);
  const [selectedSessions,setSelectedSessions]=useState([]);
+ const [showNqSeconds,setShowNqSeconds]=useState(false);
  const [purging,setPurging]=useState(null),[purgeName,setPurgeName]=useState('');
  const [paneCount,setPaneCount]=useState(1);
  const twoCharts=paneCount>1;
@@ -283,8 +285,12 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
       <h1>Your practice desk.</h1>
       <p>Replay a trading day and test your setups with a practice balance.</p>
     </div>
-    <Button variant="primary" className="bt-new-session" disabled={!listing||busy} onClick={newSession}><Plus size={17}/>New session</Button>
+    <div className="bt-second-toolbar">
+      {listing?.history.nq_one_second && <Button disabled={busy} onClick={()=>setShowNqSeconds(true)}>NQ · 1 sec</Button>}
+      <Button variant="primary" className="bt-new-session" disabled={!listing||busy} onClick={newSession}><Plus size={17}/>New session</Button>
+    </div>
   </header>
+  {showNqSeconds && <NqSecondReplay onClose={()=>setShowNqSeconds(false)}/>}
   {error&&!form&&<Notice error>{error} <Button onClick={()=>{setError('');setRetryOpening(n=>n+1)}}>Retry loading</Button></Notice>}
   {!listing?<p role="status">Loading your sessions…</p>:listing.sessions.length===0?<div className="bt-session-empty"><FlaskConical size={32}/><h2>Your first session starts here.</h2><p>Choose a market and date to start replaying.</p></div>:<section className="bt-saved-sessions" aria-label="Saved backtesting sessions"><h2>Recent sessions <span>{listing.sessions.length}</span></h2>{listing.sessions.map(item=>{const delta=(item.equity??item.capital)-item.capital;const pct=item.capital>0?(delta/item.capital)*100:0;const dir=delta>0.01?'is-up':delta<-0.01?'is-down':'is-flat';return <article className="bt-session-card" key={item.id}><input type="checkbox" aria-label={`Select ${item.name}`} checked={selectedSessions.includes(item.id)} onChange={e=>setSelectedSessions(ids=>e.target.checked?[...ids,item.id]:ids.filter(id=>id!==item.id))}/><div className="bt-session-symbol">{item.instrument}</div><div className="bt-session-info"><h3>{item.name}</h3><p><CalendarDays size={13}/>{item.day} · {clock(item.clock)} UTC · {item.finished?'Completed':'In progress'}</p><small>{item.closed} closed trades · Start {cash(item.capital)}</small></div><div className="bt-session-perf"><strong>{cash(item.equity)}</strong><span className={`bt-session-pnl ${dir}`}>{delta>0?'+':''}{cash(delta)} ({pct>=0?'+':''}{pct.toFixed(1)}%)</span></div><Button disabled={busy} onClick={()=>resume(item.id)}><Play size={15}/>{item.finished?'View':'Resume'}</Button><Button disabled={busy} aria-label={`Delete ${item.name}`} onClick={()=>confirmDelete([item])}><Trash2 size={16}/></Button></article>})}</section>}
   {listing && selectedSessions.length > 0 && <div className="bt-bulk-actions" role="group" aria-label="Session selection actions">

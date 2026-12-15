@@ -449,6 +449,9 @@ def mount(app,config,workspace):
                     is_deleted, summary = item
                     (deleted if is_deleted else active).append(summary)
             available=catalog()
+            if config.local:
+                from .nq_seconds import available_dates
+                available['nq_one_second'] = bool(available_dates())
             if spot_path() is not None:
                 for symbol in spot_replay.SYMBOLS:
                     imported=spot_replay.coverage(spot_path(),symbol)
