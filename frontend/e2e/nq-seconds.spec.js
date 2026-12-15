@@ -9,9 +9,9 @@ test('one-second NQ opens a trading session from the market dropdown', async ({p
   const setup = page.getByRole('dialog', {name: 'New backtesting session'});
   await setup.getByRole('combobox', {name: 'Trading market'}).click();
   await setup.getByRole('option', {name: 'NQ · 1 sec'}).click();
-  await setup.getByLabel('UTC month').fill('2025-07');
+  await setup.getByLabel('UTC date or month').fill('2025-07');
   await expect(setup.getByRole('button', {name: '1 July 2025, no data', exact: true})).toBeDisabled();
-  await setup.getByLabel('UTC month').fill('2025-01');
+  await setup.getByLabel('UTC date or month').fill('2025-01');
   await setup.getByRole('button', {name: '6 January 2025', exact: true}).click();
   await setup.getByLabel('Start time (UTC)').fill('13:30:01');
   await setup.getByRole('button', {name: 'Open session', exact: true}).click();

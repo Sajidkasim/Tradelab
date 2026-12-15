@@ -41,6 +41,13 @@ test('the trading calendar follows each market’s available dates', async ({pag
   await selectTradingDate(setup, '2025-01-07');
   await expect(open).toBeEnabled();
   expect(await calendar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const dateEntry = calendar.getByLabel('UTC date or month');
+  await dateEntry.fill('');
+  await dateEntry.pressSequentially('2025-02-04');
+  await expect(calendar.getByRole('button', {name: '4 February 2025', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await dateEntry.fill('2025-01-06');
+  await expect(calendar.getByRole('status')).toHaveText('This date has no replay data for this market.');
+  await expect(open).toBeDisabled();
 
   await market.click();
   await setup.getByRole('option', {name: 'XAUUSD', exact: true}).click();

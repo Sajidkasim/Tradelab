@@ -330,7 +330,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
     {form.one_second&&<small>One NQ chart and one UTC trading date per one-second session.</small>}
     {form.instrument==='MNQ'&&<small>10 MNQ match 1 NQ in dollar exposure per point. Scale out in whole micro contracts.</small>}
     <div className="bt-session-timing">
-      <BacktestingDatePicker dates={tradingDates} month={calendarMonth}
+      <BacktestingDatePicker key={form.one_second?'NQ-1S':form.instrument} dates={tradingDates} month={calendarMonth}
         setMonth={value=>{setCalendarMonth(value);if(!form.day.startsWith(value))change('day','')}}
         day={form.day} selectDate={value=>change('day',value)}/>
       <Field label="Start time (UTC)"><input required type="time" step={form.one_second?1:60} value={form.start_time} onChange={e=>change('start_time',e.target.value)}/></Field>

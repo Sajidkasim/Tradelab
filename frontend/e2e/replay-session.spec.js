@@ -544,12 +544,24 @@ for(const side of ['Buy','Sell'])test(`${side} TP and SL labels follow direction
  }
 });
 
-test('minute watermark preferences persist into a new session and after reload',async({page})=>{
+test('watermark colour, opacity and minute preferences persist into a new session and after reload',async({page})=>{
  await page.goto('http://127.0.0.1:8119/backtesting');await page.getByRole('button',{name:'New session',exact:true}).click();
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
  await page.getByRole('button',{name:'Chart settings',exact:true}).click();
  const settings=page.getByRole('dialog',{name:'Chart settings',exact:true});await settings.getByText('Symbol',{exact:true}).click();
+ await settings.getByText('Watermark colour & opacity',{exact:true}).locator('..').getByRole('button').click();
+ const picker=page.locator('.vela-color-field-pop');
+ await picker.locator('button[data-c="#ffffff"]').click();
+ const opacity=picker.getByTitle(/opacity/i);
+ await opacity.fill('30');
+ await opacity.press('Enter');
+ await expect(page.getByLabel('Timeframe watermark',{exact:true})).toHaveCSS('color','rgba(255, 255, 255, 0.3)');
+ await page.keyboard.press("Escape");
+ if(!await settings.isVisible()){
+  await page.getByRole('button',{name:'Chart settings',exact:true}).click();
+  await settings.getByText('Symbol',{exact:true}).click();
+ }
  await settings.getByText('1-minute watermark',{exact:true}).locator('..').getByRole('switch').click();await page.keyboard.press('Escape');
  await page.getByRole('link',{name:'Back to sessions',exact:true}).click();
  await page.getByRole('button',{name:'New session',exact:true}).click();await page.getByRole('button',{name:'Open session',exact:true}).click();
@@ -559,6 +571,7 @@ test('minute watermark preferences persist into a new session and after reload',
  await expect(page.getByLabel('Timeframe watermark',{exact:true})).toHaveText('5m');
  await page.getByRole('button',{name:'Save session',exact:true}).click();await page.reload();
  await expect(page.getByLabel('Timeframe watermark',{exact:true})).toHaveText('5m');
+ await expect(page.getByLabel('Timeframe watermark',{exact:true})).toHaveCSS('color','rgba(255, 255, 255, 0.3)');
 });
 
 test('session ranges use editable NY defaults, save privately and restore on reload',async({page})=>{
