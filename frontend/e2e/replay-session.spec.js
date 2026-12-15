@@ -1,3 +1,4 @@
+import {selectTradingDate} from './backtesting-helpers';
 import {replayFrames} from '../src/replayFrames.js';
 import {test,expect} from '@playwright/test';
 import {existsSync} from 'node:fs';
@@ -21,7 +22,7 @@ test('create, replay, scale out of two contracts, place/cancel a limit and resum
  await page.getByRole('button',{name:'New session',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'New backtesting session',exact:true});
  await dialog.getByLabel('Session name',{exact:true}).fill('Morning practice');
- await dialog.getByLabel('Trading date',{exact:true}).fill('2010-06-07');
+ await selectTradingDate(dialog, '2010-06-07');
  await dialog.getByLabel('Starting capital ($)',{exact:true}).fill('10000');
  await page.screenshot({path:testInfo.outputPath('new-session.png')});
  await dialog.getByRole('button',{name:'Open session',exact:true}).click();
@@ -204,7 +205,7 @@ test('daily charts and chart layouts survive save/reload and closed trades can b
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
  await page.getByLabel('Session name',{exact:true}).fill('Full workflow');
- await page.getByLabel('Trading date',{exact:true}).fill('2013-01-25');
+ await selectTradingDate(page, '2013-01-25');
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
  await page.getByRole('group',{name:'Chart timeframe'}).getByRole('button',{name:'1D',exact:true}).click();
@@ -240,7 +241,7 @@ test('daily charts and chart layouts survive save/reload and closed trades can b
 test('chart clocks, speed slider and saved session jump work without replay data requests',async({page},testInfo)=>{
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
- await page.getByLabel('Trading date',{exact:true}).fill('2013-01-25');
+ await selectTradingDate(page, '2013-01-25');
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
  const clock=page.getByLabel('Replay time',{exact:true});
@@ -300,9 +301,7 @@ test('calendar refreshes stale date choices and opens a 2020 session with years 
  });
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
- const input=page.getByLabel('Trading date',{exact:true});
- await expect(input).toHaveAttribute('type','date');
- await input.fill('2020-06-02');
+ await selectTradingDate(page, '2020-06-02');
  const response=page.waitForResponse(r=>r.url().endsWith('/api/backtesting/sessions')&&r.request().method()==='POST');
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  const data=await (await response).json();expect(data.session.day).toBe('2020-06-02');
@@ -358,7 +357,7 @@ test('an open position continues into the next day without resetting the chart a
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
  await page.getByLabel('Session name',{exact:true}).fill('Overnight continuation check');
- await page.getByLabel('Trading date',{exact:true}).fill('2010-06-07');
+ await selectTradingDate(page, '2010-06-07');
  await page.getByLabel('Start time (UTC)',{exact:true}).fill('23:59');
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  const status=page.getByRole('status',{name:'Chart status',exact:true});
@@ -724,7 +723,7 @@ test('full calendar coverage, bounded 4h pages and free navigation preserve repl
   expect(bars.length).toBeLessThanOrEqual(750);
   const times=loaded.get(tf)||new Set();for(const bar of bars)times.add(bar.time);loaded.set(tf,times);
  });
- await page.goto('http://127.0.0.1:8119/backtesting');await page.getByRole('button',{name:'New session',exact:true}).click();await page.getByLabel('Trading date',{exact:true}).fill('2023-09-12');await page.getByRole('button',{name:'Open session',exact:true}).click();
+ await page.goto('http://127.0.0.1:8119/backtesting');await page.getByRole('button',{name:'New session',exact:true}).click();await selectTradingDate(page, '2023-09-12');await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
  // Count fetched context: there is no candle-count label in the current UI.
  const count=async()=>loaded.get(selected)?.size||0;
@@ -750,7 +749,7 @@ test('full calendar coverage, bounded 4h pages and free navigation preserve repl
 
 test('timeframe switching benchmark',async({page})=>{
  await page.addInitScript(()=>{localStorage.setItem('primus-replay-profile','1');window.__primusReplayTimings=[]});
- await page.goto('http://127.0.0.1:8119/backtesting');await page.getByRole('button',{name:'New session',exact:true}).click();await page.getByLabel('Trading date',{exact:true}).fill('2023-09-12');await page.getByRole('button',{name:'Open session',exact:true}).click();await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
+ await page.goto('http://127.0.0.1:8119/backtesting');await page.getByRole('button',{name:'New session',exact:true}).click();await selectTradingDate(page, '2023-09-12');await page.getByRole('button',{name:'Open session',exact:true}).click();await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
  for(const tf of ['4h','1D','1W','1M','4h','1D','1W','1M']){
   const n=await page.evaluate(()=>window.__primusReplayTimings.filter(x=>x.name.startsWith('switch:')).length);
   await page.getByRole('button',{name:tf,exact:true}).click();
@@ -803,7 +802,7 @@ test('Sync intervals follows either pane, persists and returns to independent in
 test('native zoom limits keep the locked viewport sharp while horizontal paging stays free',async({page})=>{
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
- await page.getByLabel('Trading date',{exact:true}).fill('2023-09-12');
+ await selectTradingDate(page, '2023-09-12');
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
  await expect(page.getByRole('button',{name:'Follow price',exact:true})).toHaveAttribute('aria-pressed','false');
@@ -845,7 +844,7 @@ test('a stationary zoomed-out viewport stops paging and keeps its saved fraction
  },{timeout:15000}).toBe(true);
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
- await page.getByLabel('Trading date',{exact:true}).fill('2023-09-12');
+ await selectTradingDate(page, '2023-09-12');
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  const status=page.getByRole('status',{name:'Chart status',exact:true});
  await expect(status).toHaveText('Chart ready',{timeout:15000});
@@ -903,7 +902,7 @@ test('failed timeframe history waits for explicit retry without a loading loop',
  });
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
- await page.getByLabel('Trading date',{exact:true}).fill('2023-09-12');
+ await selectTradingDate(page, '2023-09-12');
  await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
  await page.getByRole('group',{name:'Chart timeframe'}).getByRole('button',{name:'5m',exact:true}).click();
@@ -919,7 +918,7 @@ test('opens three preselected charts in a large-left layout and restores them', 
   await page.getByRole('button', {name: 'New session', exact: true}).click();
   const setup = page.getByRole('dialog', {name: 'New backtesting session'});
   await setup.getByLabel('Session name').fill('Three chart layout');
-  await setup.getByLabel('Trading date').fill('2010-06-07');
+  await selectTradingDate(setup, '2010-06-07');
   await setup.getByRole('button', {name: 'Three charts', exact: true}).click();
   await setup.getByRole('button', {name: 'Open session', exact: true}).click();
 

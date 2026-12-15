@@ -111,7 +111,7 @@ def catalog():
     if (ROOT/'replay-index.db').is_file():
         from .replay_index import days
         available=days(ROOT/'replay-index.db')
-        if available:indexed={'indexed_days':len(available),'first_day':available[0],'last_day':available[-1]}
+        if available:indexed={'indexed_days':len(available),'first_day':available[0],'last_day':available[-1],'available_days':available}
     return {**{'first_day':source.get('first_day',day),'last_day':source.get('last_day',day),'sample_day':day,
             'instruments':[{'symbol':k,'name':v.name,'multiplier':v.multiplier,'tick_size':v.tick_size,'commission':v.commission_per_contract/2} for k,v in INSTRUMENTS.items() if k in ('NQ','MNQ','ES')]},**indexed}
 
@@ -474,11 +474,16 @@ def mount(app,config,workspace):
                         available['instruments'].append({
                             'symbol':symbol, 'name':INSTRUMENTS[symbol].name, 'commission':0,
                             'first_day':imported[0], 'last_day':imported[-1], 'provider':'Dukascopy bid',
+                            'available_days':imported,
                             'default_start':spot_replay.start_time(spot_path(),symbol,imported[-1]),
                         })
-            if not config.local:
+            if config.local:
+                if 'available_days' not in available:
+                    available['available_days'] = drill_days()
+            else:
                 days=sorted(available_manifest()['days'])
-                if days:available.update(first_day=days[0],last_day=days[-1],sample_day=next((d for d in reversed(days) if date.fromisoformat(d).weekday()<5),days[-1]),available_days=days,**({'indexed_days':len(days)} if archive() else {}))
+                available['available_days'] = days
+                if days:available.update(first_day=days[0],last_day=days[-1],sample_day=next((d for d in reversed(days) if date.fromisoformat(d).weekday()<5),days[-1]),**({'indexed_days':len(days)} if archive() else {}))
             qqq_days = spot_replay.coverage(qqq_path(), 'QQQ') if qqq_path() else []
             if qqq_days:
                 available['qqq_days'] = qqq_days

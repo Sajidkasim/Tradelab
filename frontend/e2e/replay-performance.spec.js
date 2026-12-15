@@ -1,3 +1,4 @@
+import {selectTradingDate} from './backtesting-helpers';
 import {test,expect} from '@playwright/test';
 import {existsSync,writeFileSync} from 'node:fs';
 test.skip(!existsSync(new URL('../../data/private/backtesting-preview.json',import.meta.url)),'Local replay archive required');
@@ -9,7 +10,7 @@ test('replay performance baseline: open switch play across sessions save and res
  await page.addInitScript(()=>{localStorage.setItem('primus-replay-profile','1');window.__frames=[];let last;function frame(t){if(last&&window.__frames.length<20000)window.__frames.push(t-last);last=t;requestAnimationFrame(frame)}requestAnimationFrame(frame)});
  await page.goto('http://127.0.0.1:8119/backtesting');
  await page.getByRole('button',{name:'New session',exact:true}).click();
- await page.getByLabel('Trading date',{exact:true}).fill('2023-09-12');
+ await selectTradingDate(page, '2023-09-12');
  const started=Date.now();await page.getByRole('button',{name:'Open session',exact:true}).click();
  const ready=page.getByRole('status',{name:'Chart status',exact:true});await expect(ready).toHaveText('Chart ready',{timeout:30000});
  const openMs=Date.now()-started;

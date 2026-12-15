@@ -682,11 +682,17 @@ body:has(.backtesting-workspace){overflow:hidden}
   .bt-layout .bt-panes-split > .bt-chart-pane:not(.is-selected) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 }
 
-.bt-second-toolbar { display:flex; flex-wrap:wrap; align-items:end; gap:8px 12px; }
-.bt-second-toolbar .field { margin:0; }
-.bt-second-date-picker { display:grid; gap:9px; width:min(100%,460px); }
-.bt-second-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; }
-.bt-second-calendar > button {
+.bt-session-timing { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); align-items:start; gap:12px; }
+@media (max-width: 560px) {
+  .bt-session-timing { grid-template-columns:minmax(0,1fr); }
+}
+.bt-date-toolbar { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:end; gap:8px; }
+.bt-date-toolbar input { width:100%; min-width:0; }
+.bt-date-toolbar > button { padding-inline:10px; }
+.bt-date-toolbar .field { margin:0; min-width:0; }
+.bt-date-picker { display:grid; gap:9px; width:min(100%,460px); }
+.bt-date-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; }
+.bt-date-calendar > button {
   min-width:0;
   min-height:34px;
   padding:0;
@@ -697,9 +703,9 @@ body:has(.backtesting-workspace){overflow:hidden}
   font:inherit;
   cursor:pointer;
 }
-.bt-second-calendar > button:is(:hover:not(:disabled),[aria-pressed="true"]) {
+.bt-date-calendar > button:is(:hover:not(:disabled),[aria-pressed="true"]) {
   background:var(--desk-selected);
   border-color:var(--desk-focus);
 }
-.bt-second-calendar > button:disabled { opacity:.33; border-color:transparent; cursor:default; }
-.bt-second-calendar > button:focus-visible { outline:2px solid var(--desk-focus); outline-offset:1px; }
+.bt-date-calendar > button:disabled { opacity:.33; border-color:transparent; cursor:default; }
+.bt-date-calendar > button:focus-visible { outline:2px solid var(--desk-focus); outline-offset:1px; }

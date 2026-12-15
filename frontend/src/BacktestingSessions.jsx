@@ -10,7 +10,7 @@ import ReplayEconomicCalendar from './ReplayEconomicCalendar';
 import {clockParts} from './replayClock';
 import ReplayClosePosition from './ReplayClosePosition';
 import BacktestingChart from './BacktestingChart';
-import NqSecondDatePicker from './NqSecondDatePicker';
+import BacktestingDatePicker from './BacktestingDatePicker';
 import Feedback from './Feedback';
 import compassLogo from '../../assets/primus-compass.png';
 import {prepareReplayCharts} from './prepareReplayCharts';
@@ -80,7 +80,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  const [listing,setListing]=useState(()=>getCached('/backtesting/sessions')),[active,setActive]=useState(null),[cursor,setCursor]=useState(0);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState(null);
  const [selectedSessions,setSelectedSessions]=useState([]);
- const [secondMonth,setSecondMonth]=useState('');
+ const [calendarMonth,setCalendarMonth]=useState('');
  const [purging,setPurging]=useState(null),[purgeName,setPurgeName]=useState('');
  const [paneCount,setPaneCount]=useState(1);
  const twoCharts=paneCount>1;
@@ -228,17 +228,18 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  async function resume(id){const ticket=++openingTicket.current;setOpeningStage('Fetching saved session…');setOpening(true);setBusy(true);setError('');try{await opened(await api(`/backtesting/sessions/${id}`),ticket)}catch(e){setError(e.message);setOpening(false)}finally{setBusy(false)}}
  async function create(event){event.preventDefault();
   const {paneCount,...values}=form;
-  if(values.one_second&&!values.day)return;
+  if(!tradingDates.includes(values.day))return;
   const comparison_charts=values.comparison_charts.slice(0,paneCount-1);
   if(comparison_charts.some(symbol=>!comparisonMarkets.includes(symbol))){setError('Choose comparison markets available for this date.');return}
   const ticket=++openingTicket.current;setOpeningStage('Creating replay session…');setBusy(true);setError('');try{const data=await api('/backtesting/sessions',{method:'POST',body:{...values,comparison_charts,capital:Number(form.capital),commission:Number(form.commission),slippage:Number(form.slippage)}});await opened(data,ticket);setForm(null)}catch(e){setError(e.message)}finally{setBusy(false)}}
- async function newSession(){setError('');setBusy(true);try{const fresh=await api('/backtesting/sessions');setListing(fresh);setForm({name:'',day:fresh.history.sample_day,start_time:'13:30',instrument:'NQ',capital:50000,paneCount:1,comparison_charts:['ES','NQ'],commission:fresh.history.instruments.find(x=>x.symbol==='NQ')?.commission??0.5,slippage:0})}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function newSession(){setError('');setBusy(true);try{const fresh=await api('/backtesting/sessions');setListing(fresh);const dates=fresh.history.available_days||[];const day=dates.includes(fresh.history.sample_day)?fresh.history.sample_day:dates.at(-1)||'';setCalendarMonth(day.slice(0,7));setForm({name:'',day,start_time:'13:30',instrument:'NQ',capital:50000,paneCount:1,comparison_charts:['ES','NQ'],commission:fresh.history.instruments.find(x=>x.symbol==='NQ')?.commission??0.5,slippage:0})}catch(e){setError(e.message)}finally{setBusy(false)}}
  function change(field,value){setForm(f=>({...f,[field]:value}))}
  const primaryMarket={MNQ:'NQ',MES:'ES'}[form?.instrument]||form?.instrument;
  const comparisonMarkets=['NQ','ES'].includes(primaryMarket)
   ?[primaryMarket,primaryMarket==='NQ'?'ES':'NQ',...(listing.history.qqq_days?.includes(form.day)?['QQQ']:[])]
   :[primaryMarket];
  const selectedMarket=listing?.history.instruments.find(item=>item.symbol===form?.instrument);
+ const tradingDates=(form?.one_second?listing?.history.nq_one_second_days:selectedMarket?.available_days??listing?.history.available_days)||[];
  const initialChartsReady=Boolean(active&&chartWorkspace.charts.length>=paneCount&&chartWorkspace.charts.slice(0,paneCount).every(pane=>renderedPanes[pane.id]));
  useEffect(()=>{if(initialChartsReady)setOpening(false)},[initialChartsReady]);
  const loading=<div className="loading-screen pt-loading" role="status" aria-live="polite">
@@ -315,22 +316,23 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
         if(e.target.value==='NQ-1S'){
           const dates=listing.history.nq_one_second_days;
           const day=dates.includes(form.day)?form.day:dates.at(-1);
-          setSecondMonth(day.slice(0,7));
+          setCalendarMonth(day.slice(0,7));
           setForm(f=>({...f,instrument:'NQ',one_second:true,day,paneCount:1,
             commission:listing.history.instruments.find(item=>item.symbol==='NQ').commission}));
           return;
         }
         const market=listing.history.instruments.find(item=>item.symbol===e.target.value);
-        setForm(f=>({...f,one_second:false,start_time:(market.default_start||'13:30'),instrument:market.symbol,commission:market.commission,
-          day:(f.day<(market.first_day||listing.history.first_day)||f.day>(market.last_day||listing.history.last_day))?(market.last_day||listing.history.sample_day):f.day}));
+        const dates=market.available_days??listing.history.available_days??[];
+        const day=dates.includes(form.day)?form.day:dates.at(-1)||'';
+        setCalendarMonth(day.slice(0,7));
+        setForm(f=>({...f,one_second:false,start_time:market.default_start||'13:30',instrument:market.symbol,commission:market.commission,day}));
       }}/>
     {form.one_second&&<small>One NQ chart and one UTC trading date per one-second session.</small>}
     {form.instrument==='MNQ'&&<small>10 MNQ match 1 NQ in dollar exposure per point. Scale out in whole micro contracts.</small>}
-    <div className="form-grid two">
-      {form.one_second?<NqSecondDatePicker dates={listing.history.nq_one_second_days} month={secondMonth}
-        setMonth={value=>{setSecondMonth(value);if(!form.day.startsWith(value))change('day','')}}
-        day={form.day} selectDate={value=>change('day',value)}/>:<Field label="Trading date"><input required type="date" min={selectedMarket?.first_day||listing.history.first_day}
-        max={selectedMarket?.last_day||listing.history.last_day} value={form.day} onInput={e=>change('day',e.target.value)} onChange={e=>change('day',e.target.value)}/></Field>}
+    <div className="bt-session-timing">
+      <BacktestingDatePicker dates={tradingDates} month={calendarMonth}
+        setMonth={value=>{setCalendarMonth(value);if(!form.day.startsWith(value))change('day','')}}
+        day={form.day} selectDate={value=>change('day',value)}/>
       <Field label="Start time (UTC)"><input required type="time" step={form.one_second?1:60} value={form.start_time} onChange={e=>change('start_time',e.target.value)}/></Field>
     </div>
   </section>
@@ -372,6 +374,6 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   <details className="disclosure"><summary>Costs & fill rules</summary><div className="stack"><div className="form-grid two"><Field label="Commission per contract / side ($)"><input required type="number" min="0" max="100" step="0.01" value={form.commission} onChange={e=>change('commission',e.target.value)}/></Field><Field label="Slippage (ticks)"><input required type="number" min="0" max="20" step="1" value={form.slippage} onChange={e=>change('slippage',e.target.value)}/></Field></div><small>Market orders fill at the next {form.one_second?'one-second':'one-minute'} open. Stop loss wins if both stop and target touch in a candle. Intrabar entries cannot claim an ambiguous same-candle target. Positions stay open across days until you close them or a stop or target is reached. No exchange margin or liquidation model is applied.</small></div></details>
   </fieldset>
   {busy&&<p role="status">Preparing your candles…</p>}{error&&<Notice error>{error}</Notice>}
-  <div className="settings-actions"><Button type="submit" variant="primary" busy={busy} disabled={!form.day}>Open session <ArrowUpRight size={16}/></Button><Button type="button" disabled={busy} onClick={()=>setForm(null)}>Cancel</Button></div>
+  <div className="settings-actions"><Button type="submit" variant="primary" busy={busy} disabled={!tradingDates.includes(form.day)}>Open session <ArrowUpRight size={16}/></Button><Button type="button" disabled={busy} onClick={()=>setForm(null)}>Cancel</Button></div>
  </form></Modal>}</div>;
 }
