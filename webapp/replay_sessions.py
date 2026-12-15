@@ -56,7 +56,7 @@ class BulkDeleteInput(BaseModel):
     confirmation:str=Field(max_length=80)
 
 DEFAULTS='primus_replay_chart_defaults'
-DEFAULT_FIELDS={'config','studies','timeframe','clockZone','clockDisplayVersion','watermark','watermarkColor','minuteWatermarks','shortcuts','sessionRanges','drawingTemplates','drawingDefaults','drawingFavorites','drawingToolFavorites','favoriteBarPosition'}
+DEFAULT_FIELDS={'config','studies','timeframe','clockZone','clockDisplayVersion','watermark','watermarkColor','minuteWatermarks','shortcuts','secondShortcuts','sessionRanges','drawingTemplates','drawingDefaults','drawingFavorites','drawingToolFavorites','favoriteBarPosition'}
 def chart_defaults(db):return db.get_setting(DEFAULTS,{})
 
 class OrderInput(BaseModel):
@@ -732,11 +732,12 @@ def mount(app,config,workspace):
             db.set_setting(key, revised)
             if defaults:
                 shared = {key: value for key, value in revised.items() if key in DEFAULT_FIELDS}
-                if record.get('one_second'):
-                    shared.pop('timeframe', None)
-                    current = chart_defaults(db).get('timeframe')
-                    if current:
-                        shared['timeframe'] = current
+                existing = chart_defaults(db)
+                other_fields = ('timeframe', 'shortcuts') if record.get('one_second') else ('secondShortcuts',)
+                for field in other_fields:
+                    shared.pop(field, None)
+                    if field in existing:
+                        shared[field] = existing[field]
                 db.set_setting(DEFAULTS, shared)
             app.state.workspaces.bump(member['key'])
         return {'saved': True, 'drawing_revision': _drawing_revision(revised)}
@@ -756,22 +757,37 @@ def mount(app,config,workspace):
     @app.get('/api/backtesting/sessions/{sid}/chart-history')
     def chart_history(sid:str,root:Literal['NQ','ES','EURUSD','GBPUSD','XAUUSD','QQQ'],timeframe:str,cursor:int,before:int|None=None,after:int|None=None,limit:int=750,hours:Literal['rth','extended']='extended',member=Depends(workspace)):
         local_only()
-        if timeframe not in ('1S','5S','15S','30S','1D','1W','1M') and (not timeframe.isdigit() or not 1<=int(timeframe)<=720):raise HTTPException(422,'Unsupported timeframe.')
+        if timeframe not in ('1D','1W','1M') and not re.fullmatch(r'(?:[1-9]|[1-5]\d)S', timeframe) and (not timeframe.isdigit() or not 1<=int(timeframe)<=720):raise HTTPException(422,'Unsupported timeframe.')
         if not 1<=limit<=1000:raise HTTPException(422,'Choose a page size between 1 and 1000.')
         # Authorise the session under the workspace lock; read public price files outside it.
         with app.state.workspaces.workspace_lock(member['key']):
             record=get_record(database(member),sid)
             if not record['spec']['start_cursor']<=cursor<=record['last_cursor']:raise HTTPException(422,'Invalid replay cursor.')
-            data=checked_data(record)
-            if root not in data['markets'] and not (root == 'QQQ' and record['root'] in ('NQ', 'ES') and qqq_path()):
-                raise HTTPException(422,'This market is not available in the session.')
-            cutoff=data['markets'][record['root']]['bars'][cursor]['time']
+        data=checked_data(record)
+        if root not in data['markets'] and not (root == 'QQQ' and record['root'] in ('NQ', 'ES') and qqq_path()):
+            raise HTTPException(422,'This market is not available in the session.')
+        cutoff=data['markets'][record['root']]['bars'][cursor]['time']
         edge=min(before if before is not None else cutoff+1,cutoff+1)
         index=ROOT/'replay-index.db'
         try:
             if record.get('one_second'):
-                from .nq_seconds import chart_window
-                return chart_window(data['markets'][root]['bars'], timeframe, edge, cutoff, limit, after)
+                from .nq_seconds import available_dates, chart_window, hosted_index
+
+                def minute_history(before_edge, minute_cutoff, length, after_edge):
+                    if config.local and index.is_file():
+                        from .replay_chart_windows import window
+                        return window(str(index),index.stat().st_mtime_ns,root,timeframe,
+                                      before_edge,minute_cutoff,length,after_edge)
+                    if archive():
+                        return archive().chart_window(root,timeframe,before_edge,minute_cutoff,length,after_edge)
+                    return {'bars': []}
+
+                def prior_seconds(day):
+                    return history(day,root,True)[0]['markets'][root]['bars']
+
+                return chart_window(data['markets'][root]['bars'], timeframe, edge, cutoff, limit, after,
+                                    minute_history=minute_history, read_day=prior_seconds,
+                                    archive_days=available_dates() if config.local else tuple(hosted_index()))
             if timeframe.endswith('S'):
                 raise ValueError('Choose an NQ one-second replay session for this timeframe.')
             if root == 'QQQ':

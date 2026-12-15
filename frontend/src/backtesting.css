@@ -709,3 +709,4 @@ body:has(.backtesting-workspace){overflow:hidden}
 }
 .bt-date-calendar > button:disabled { opacity:.33; border-color:transparent; cursor:default; }
 .bt-date-calendar > button:focus-visible { outline:2px solid var(--desk-focus); outline-offset:1px; }
+.bt-play-controls .picker-options button { justify-content:space-between; border:0; }

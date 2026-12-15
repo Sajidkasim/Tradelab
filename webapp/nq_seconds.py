@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from stat import S_ISREG
@@ -105,14 +105,50 @@ def read_history(day, config, storage):
     return {'history_version': 2, 'markets': {'NQ': market}}, digest
 
 
-def chart_window(bars, timeframe, before, cutoff, limit, after):
-    rows = [tuple(bar[field] for field in FIELDS) for bar in bars if bar['time'] <= cutoff]
-    if timeframe == '1S':
-        candles = rows
-    else:
-        candles = aggregate(rows, timeframe)
-    eligible = [row for row in candles if row[0] < before and (after is None or row[0] > after)]
-    selected = eligible[-limit:] if after is None else eligible[:limit]
-    return {'bars': [dict(zip(FIELDS, row)) for row in selected],
+def utc_midnight(day):
+    return int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def merge_candles(earlier, later):
+    if earlier and later and earlier[-1]['time'] == later[0]['time']:
+        left, right = earlier[-1], later[0]
+        joined = {**right, 'open': left['open'], 'high': max(left['high'], right['high']),
+                  'low': min(left['low'], right['low']), 'volume': left['volume'] + right['volume']}
+        return [*earlier[:-1], joined, *later[1:]]
+    return [*earlier, *later]
+
+
+def chart_window(bars, timeframe, before, cutoff, limit, after, *, archive_days=(), read_day=None, minute_history=None):
+    def candles_for(source):
+        rows = [tuple(bar[field] for field in FIELDS) for bar in source if bar['time'] <= cutoff]
+        candles = rows if timeframe == '1S' else aggregate(rows, timeframe)
+        return [dict(zip(FIELDS, row)) for row in candles
+                if row[0] < before and (after is None or row[0] > after)]
+
+    current_day = datetime.fromtimestamp(bars[0]['time'] / 1000, timezone.utc).date().isoformat()
+    current = candles_for(bars)
+    if timeframe.endswith('S') and read_day:
+        earlier_days = [day for day in archive_days if day < current_day
+                        and utc_midnight(day) < before
+                        and (after is None or utc_midnight(day) + 86_400_000 > after)]
+        if after is None:
+            for day in reversed(earlier_days):
+                if len(current) > limit:
+                    break
+                current = merge_candles(candles_for(read_day(day)), current)
+        else:
+            earlier = []
+            for day in earlier_days:
+                earlier = merge_candles(earlier, candles_for(read_day(day)))
+                if len(earlier) > limit:
+                    break
+            current = merge_candles(earlier, current)
+    elif minute_history:
+        boundary = utc_midnight(current_day)
+        if (after is None and len(current) <= limit) or (after is not None and after < boundary):
+            previous = minute_history(before, boundary - 60_000, limit + 2, after)
+            current = merge_candles(previous['bars'], current)
+    selected = current[-limit:] if after is None else current[:limit]
+    return {'bars': selected,
             'earliest': bars[0]['time'], 'latest': bars[-1]['time'], 'replay_time': cutoff,
-            'exhausted': len(eligible) <= limit, 'timezone': 'America/New_York'}
+            'exhausted': len(current) <= limit, 'timezone': 'America/New_York'}

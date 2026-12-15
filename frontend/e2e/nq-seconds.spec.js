@@ -35,4 +35,37 @@ test('one-second NQ opens a trading session from the market dropdown', async ({p
   await page.getByRole('button', {name: 'Close full position', exact: true}).click();
   await page.getByRole('button', {name: 'Next candle', exact: true}).click();
   await expect(page.locator('.bt-position-strip')).toHaveCount(0);
+
+  const beforeJump = Date.parse(await clock.getAttribute('datetime'));
+  await page.getByRole('combobox', {name: 'Replay step'}).click();
+  await page.getByRole('option', {name: '15m step', exact: true}).click();
+  await page.getByRole('button', {name: 'Next candle', exact: true}).click();
+  const jump = Date.parse(await clock.getAttribute('datetime')) - beforeJump;
+  expect(jump).toBeGreaterThan(895_000);
+  expect(jump).toBeLessThanOrEqual(900_000);
+
+  await page.getByRole('button', {name: 'Manage timeframes'}).click();
+  const shortcuts = page.getByRole('dialog', {name: 'Your timeframes'});
+  await expect(shortcuts.getByRole('checkbox', {name: '1s', exact: true})).toBeChecked();
+  await shortcuts.getByLabel('Custom interval').fill('10');
+  await shortcuts.getByRole('button', {name: 'Add timeframe'}).click();
+  await shortcuts.getByRole('button', {name: 'Save timeframes'}).click();
+  const timeframe = page.getByRole('group', {name: 'Chart timeframe'});
+  await timeframe.getByRole('button', {name: '10s', exact: true}).click();
+  await expect(page.locator('.bt-ohlc-sym')).toHaveText('NQ · 10s');
+  await expect(page.getByRole('status', {name: 'Chart status'})).toHaveText('Chart ready');
+
+  const id = new URL(page.url()).searchParams.get('session');
+  const base = `http://127.0.0.1:8119/api/backtesting/sessions/${id}`;
+  const saved = await (await page.request.get(base, {headers: {'X-Primus-Replay-Wire': 'columns-v1'}})).json();
+  const midnight = Date.parse('2025-01-06T00:00:00Z');
+  for (const interval of ['240', '1D', '1W', '1M', '10S']) {
+    const history = await page.request.get(base + '/chart-history', {
+      params: {root: 'NQ', timeframe: interval, cursor: saved.session.cursor, before: midnight, limit: 5},
+    });
+    expect(history.ok()).toBe(true);
+    const result = await history.json();
+    expect(result.bars).toHaveLength(5);
+    expect(result.bars.at(-1).time).toBeLessThan(midnight);
+  }
 });

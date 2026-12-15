@@ -52,8 +52,8 @@ export class ReplayHistoryFeed{
    const bars=slot.bars,last=bars.at(-1);
    if(last?.time===opened)bars[bars.length-1]={...last,high:Math.max(last.high,bar.high),low:Math.min(last.low,bar.low),close:bar.close,volume:(last.volume||0)+(bar.volume||0)};
    else bars.push({...bar,time:opened});
-   bound(slot,'right',PLAYBACK_WINDOW);
   }
+  if(changed)bound(slot,'right',PLAYBACK_WINDOW);
   slot.seen=time;return slot.bars;
  }
  // Paging uses fractional logical indices, never rounded public visible ranges.

@@ -2,9 +2,13 @@
 export function nextReplayCursor(bars,cursor,steps=1,barMs=60000) {
  if(cursor>=bars.length-1)return cursor;
  const target=bars[cursor].time+steps*barMs;
- let next=cursor+1;
- while(next+1<bars.length && bars[next+1].time<=target)next++;
- return next;
+ let low=cursor+2,high=bars.length;
+ while(low<high){
+  const mid=Math.floor((low+high)/2);
+  if(bars[mid].time<=target)low=mid+1;
+  else high=mid;
+ }
+ return low-1;
 }
 export function revealedBars(bars,clock){return bars.filter(bar=>bar.time<=clock)}
 

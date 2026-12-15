@@ -81,6 +81,37 @@ def test_archive_coverage_excludes_flagged_and_empty_days(tmp_path):
     assert allowed_days(report) == {date(2025, 1, 6): 'native'}
 
 
+def test_daily_history_joins_minute_context_and_only_revealed_seconds():
+    midnight = nq_seconds.utc_midnight('2025-01-06')
+    earlier_bucket = midnight - 2 * 60 * 60 * 1000
+    older = dict(time=earlier_bucket - 86400000, open=95, high=100, low=90, close=99, volume=10)
+    overnight = dict(time=earlier_bucket, open=99, high=102, low=98, close=101, volume=20)
+    revealed = dict(time=midnight, open=101, high=104, low=100, close=103, volume=3)
+    hidden = dict(time=midnight + 1000, open=103, high=900, low=101, close=900, volume=500)
+
+    def previous(before, cutoff, limit, after):
+        assert cutoff == midnight - 60_000
+        return {'bars': [older, overnight]}
+
+    result = nq_seconds.chart_window([revealed, hidden], '1D', midnight + 1, midnight, 100, None,
+                                     minute_history=previous)
+    assert result['bars'] == [older, dict(time=earlier_bucket, open=99, high=104, low=98, close=103, volume=23)]
+
+
+def test_second_history_pages_into_an_earlier_archive_day():
+    midnight = nq_seconds.utc_midnight('2025-01-06')
+    old = dict(time=midnight - 60_000, open=95, high=100, low=90, close=99, volume=10)
+    current = {**old, 'time': midnight}
+
+    def read_day(day):
+        assert day == '2025-01-05'
+        return [old]
+
+    result = nq_seconds.chart_window([current], '1S', midnight, midnight, 10, None,
+                                     archive_days=['2025-01-05', '2025-01-06', '2025-01-07'], read_day=read_day)
+    assert result['bars'] == [old]
+
+
 def test_contract_changes_only_at_roll_and_dated_mapping_end_is_exclusive():
     sunday = date(2026, 3, 15)
     monday = date(2026, 3, 16)

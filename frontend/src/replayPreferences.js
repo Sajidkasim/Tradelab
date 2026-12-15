@@ -1,14 +1,15 @@
-import {CHART_TIMEFRAMES,validTimeframe} from './backtestingBars';
+import {CHART_TIMEFRAMES,isSecondTimeframe,validTimeframe} from './backtestingBars';
 // Calendar intervals follow the existing chart menu, after minute intervals.
 export function intervalOrder(value){
+ if(isSecondTimeframe(value))return Number(value.slice(0,-1))/60;
  const calendar=CHART_TIMEFRAMES.filter(x=>!/^\d+$/.test(x.value)).findIndex(x=>x.value===value);
  return calendar>=0?1440*(calendar+1):validTimeframe(value)?Number(value):Infinity;
 }
 export function indicatorVisible(timeframe,maximum=''){
- return !maximum||!validTimeframe(maximum)||intervalOrder(timeframe)<=intervalOrder(maximum);
+ return !maximum||!(validTimeframe(maximum)||isSecondTimeframe(maximum))||intervalOrder(timeframe)<=intervalOrder(maximum);
 }
 export function intervalChoices(shortcuts=[]){
- return [...new Set([...CHART_TIMEFRAMES.map(x=>x.value),...shortcuts])].filter(validTimeframe).sort((a,b)=>intervalOrder(a)-intervalOrder(b));
+ return [...new Set([...CHART_TIMEFRAMES.map(x=>x.value),...shortcuts])].filter(value=>validTimeframe(value)||isSecondTimeframe(value)).sort((a,b)=>intervalOrder(a)-intervalOrder(b));
 }
 export function changePane(state,id,patch){
  return {...state,charts:state.charts.map(chart=>chart.id===id?{...chart,...patch}:state.syncIntervals&&patch.timeframe?{...chart,timeframe:patch.timeframe}:chart)};

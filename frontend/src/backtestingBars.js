@@ -7,15 +7,18 @@ export const CHART_TIMEFRAMES = [
   {value: '240', label: '4h'}, {value:'1D',label:'Daily'}, {value:'1W',label:'Weekly'}, {value:'1M',label:'Monthly'},
 ];
 
+export const SECOND_TIMEFRAMES=['1S','5S','15S','30S'];
+export const isSecondTimeframe=value=>/^(?:[1-9]|[1-5]\d)S$/.test(value);
+
 export function timeframeLabel(value){
- if(/^(1|5|15|30)S$/.test(value))return value.toLowerCase();
+ if(isSecondTimeframe(value))return value.toLowerCase();
  if(['1D','1W','1M'].includes(value))return value;
  const minutes=Number(value);return minutes%60===0?`${minutes/60}h`:`${minutes}m`;
 }
 export function validTimeframe(value){return ['1D','1W','1M'].includes(value)||/^\d+$/.test(String(value))&&Number(value)>=1&&Number(value)<=720}
-export function savedTimeframes(raw){
+export function savedTimeframes(raw, allowSeconds=false){
  try{const values=JSON.parse(raw);if(!Array.isArray(values))throw Error();
- const valid=[...new Set(values.filter(v=>typeof v==='string'&&validTimeframe(v)).map(v=>(['1D','1W','1M'].includes(v)?v:String(Number(v)))))].slice(0,10);
+ const valid=[...new Set(values.filter(v=>typeof v==='string'&&(validTimeframe(v)||allowSeconds&&isSecondTimeframe(v))).map(v=>(/^\d+$/.test(v)?String(Number(v)):v)))].slice(0,allowSeconds?16:10);
  return valid.length?valid:CHART_TIMEFRAMES.map(x=>x.value);
  }catch{return CHART_TIMEFRAMES.map(x=>x.value)}
 }
@@ -49,7 +52,7 @@ export function qqqRegularBucket(time,tf){
 }
 export function replayBucketOpen(time,timeframe){
  const tf=String(timeframe);
- if(/^(1|5|15|30)S$/.test(tf)){const ms=Number(tf.slice(0,-1))*1000;return Math.floor(time/ms)*ms;}
+ if(isSecondTimeframe(tf)){const ms=Number(tf.slice(0,-1))*1000;return Math.floor(time/ms)*ms;}
  if(tf==='240')return nyFourHourOpen(time);
  if(!['1D','1W','1M'].includes(tf))return Math.floor(time/(Number(tf)*60000))*Number(tf)*60000;
  const p=Object.fromEntries(nyClock.formatToParts(time).map(x=>[x.type,x.value]));

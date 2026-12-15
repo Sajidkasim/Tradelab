@@ -7,7 +7,7 @@ import ReplayCanvasTools from './ReplayCanvasTools';
 import {captureReplayView,restoreReplayView,installFreeReplayNavigation,replaceReplayHistory} from './replayViewport';
 import DrawingFavoritesBar,{toolNames} from './DrawingFavoritesBar';
 import Feedback from './Feedback';
-import {indicatorVisible,intervalChoices,visibilityController} from './replayPreferences';
+import {indicatorVisible,intervalChoices,intervalOrder,visibilityController} from './replayPreferences';
 import SessionRanges,{SessionRangeSettings} from './SessionRanges';
 import {sessionOptions} from './replaySessionRanges';
 import {recordTiming} from './replayTiming';
@@ -17,7 +17,7 @@ import {streamReplayBars} from './replayChartStream';
 import {startReplayClock,nextReplayCursor, REPLAY_ZONES, clockParts, replayZone, replayClockLabel} from './replayClock';
 import {Modal, Button, Select, Field} from './components';
 import SlidingSelection from './SlidingSelection';
-import {CHART_TIMEFRAMES, timeframeLabel, savedTimeframes, validTimeframe} from './backtestingBars';
+import {SECOND_TIMEFRAMES, isSecondTimeframe, timeframeLabel, savedTimeframes, validTimeframe} from './backtestingBars';
 import './backtesting.css';
 import {installDrawingGeometry} from './replayDrawingGeometry';
 import DrawingActions from './DrawingActions';
@@ -73,8 +73,15 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const [marketVersion,setMarketVersion]=useState(0);
   const failedMarket=useRef(null);
   const jumpToLatest=useRef(false);
-  const [shortcuts,setShortcuts]=useState(()=>savedTimeframes(JSON.stringify(layout.shortcuts)));
-  const [timeframeEditor,setTimeframeEditor]=useState(null),[customInterval,setCustomInterval]=useState('3'),[customUnit,setCustomUnit]=useState('minutes'),[timeframeError,setTimeframeError]=useState('');
+  const shortcutKey=session.one_second?'secondShortcuts':'shortcuts';
+  const [shortcuts,setShortcuts]=useState(()=>{
+    const saved=layout[shortcutKey];
+    if(!saved&&session.one_second)return [...SECOND_TIMEFRAMES,...savedTimeframes(JSON.stringify(layout.shortcuts))];
+    return savedTimeframes(JSON.stringify(saved),session.one_second);
+  });
+  const shortcutLimit=session.one_second?16:10;
+  const [timeframeEditor,setTimeframeEditor]=useState(null),[customInterval,setCustomInterval]=useState('3'),[customUnit,setCustomUnit]=useState(session.one_second?'seconds':'minutes'),[timeframeError,setTimeframeError]=useState('');
+  const editableIntervals=timeframeEditor?intervalChoices([...(session.one_second?SECOND_TIMEFRAMES:[]),...timeframeEditor]):[];
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(true), [error, setError] = useState('');
   const [picker, setPicker] = useState(false), [search, setSearch] = useState('');
@@ -328,7 +335,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     layoutDirty.current=false;const started=performance.now();
     drawings.current[chart.market.symbol]=chart.drawings.toJSON();
     const native=chart.renderer.renderer;
-    const value={chartGroup:groupRef.current,chartContextVersion:sample.chart_context_version||0,split:twoCharts,symbol,timeframe,qqqHours,clockZone,watermark,watermarkColor:watermarkColorRef.current,minuteWatermarks,shortcuts,sessionRanges:sessionRangeOptions,clockDisplayVersion:2,drawings:drawings.current,favoriteBarPosition:favoriteBarPosition.current,drawingFavorites:layout.drawingFavorites||[],drawingToolFavorites:chart.drawings.favorites(),drawingTemplates:chart.drawings.toolTemplates(),drawingDefaults:chart.drawings.toolDefaults(),config:chart.renderer.getConfig(),viewport:native?.coords?.getViewport?.(),priceScale:native?.scene?.panes?.get('price')?.manualScale,studies:chart.indicators().filter(h=>h.nativeType&&h.nativeType!=='volume').map(h=>({type:h.nativeType,inputs:h.inputValues(),visible:visibility.current.rules.get(h.id)?.visible??h.visible,maximum:visibility.current.rules.get(h.id)?.maximum||''})),...patch};
+    const value={chartGroup:groupRef.current,chartContextVersion:sample.chart_context_version||0,split:twoCharts,symbol,timeframe,qqqHours,clockZone,watermark,watermarkColor:watermarkColorRef.current,minuteWatermarks,[shortcutKey]:shortcuts,sessionRanges:sessionRangeOptions,clockDisplayVersion:2,drawings:drawings.current,favoriteBarPosition:favoriteBarPosition.current,drawingFavorites:layout.drawingFavorites||[],drawingToolFavorites:chart.drawings.favorites(),drawingTemplates:chart.drawings.toolTemplates(),drawingDefaults:chart.drawings.toolDefaults(),config:chart.renderer.getConfig(),viewport:native?.coords?.getViewport?.(),priceScale:native?.scene?.panes?.get('price')?.manualScale,studies:chart.indicators().filter(h=>h.nativeType&&h.nativeType!=='volume').map(h=>({type:h.nativeType,inputs:h.inputValues(),visible:visibility.current.rules.get(h.id)?.visible??h.visible,maximum:visibility.current.rules.get(h.id)?.maximum||''})),...patch};
     const encoded=JSON.stringify(value);recordTiming('drawings:layout-snapshot',started);if(encoded===lastLayout.current)return layoutQueue.current;
     lastLayout.current=encoded;
     onPaneChange(paneId,{visibleRange:chart.getVisibleRange?.(),drawings:value.drawings,priceScale:value.priceScale,viewport:value.viewport});
@@ -450,7 +457,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       <div className="bt-tb-group">
         {Object.keys(sample.markets).length>1 && <div className="bt-market"><Select label="Market" values={Object.keys(sample.markets)} value={symbol} disabled={!ready || busy} onChange={e => setSymbol(e.target.value)}/></div>}
         <SlidingSelection className="bt-timeframes" value={timeframe} role="group" aria-label="Chart timeframe">
-          {(session.one_second?['1S','5S','15S','30S',...shortcuts]:shortcuts).map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
+          {shortcuts.map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
             aria-pressed={timeframe === value} onClick={() => setTimeframe(value)}>{timeframeLabel(value)}</button>)}
           <button className="bt-tf-add" aria-label="Manage timeframes" title="Save your timeframe shortcuts" onClick={()=>{setPlaying(false);setTimeframeEditor([...shortcuts]);setTimeframeError('')}}><Plus size={14}/></button>
         </SlidingSelection>
@@ -542,15 +549,26 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     </div>
     {clearDrawings&&<Modal title="Delete all drawings?" onClose={()=>setClearDrawings(false)}><p>Remove all drawings from this chart? Trades, positions and trade markers stay unchanged.</p><div className="settings-actions"><Button variant="primary" onClick={deleteAllDrawings}>Delete drawings</Button><Button onClick={()=>setClearDrawings(false)}>Cancel</Button></div></Modal>}
     {timeframeEditor&&<Modal title="Your timeframes" onClose={()=>setTimeframeEditor(null)}>
-      <p>Choose your chart shortcuts. Saved on this browser for future sessions.</p>
-      <div className="bt-timeframe-options">{[...new Set([...CHART_TIMEFRAMES.map(x=>x.value),...timeframeEditor])].sort((a,b)=>Number(a)-Number(b)).map(value=><label key={value}><input type="checkbox" checked={timeframeEditor.includes(value)} onChange={e=>setTimeframeEditor(list=>e.target.checked?[...list,value]:list.filter(v=>v!==value))}/>{timeframeLabel(value)}</label>)}</div>
-      <form className="bt-custom-timeframe-form" onSubmit={e=>{e.preventDefault();const value=Number(customInterval)*(customUnit==='hours'?60:1);if(!Number.isInteger(value)||!validTimeframe(String(value))){setTimeframeError('Use whole minutes, from 1 minute to 12 hours.');return}setTimeframeEditor(list=>[...new Set([...list,String(value)])]);setTimeframeError('')}}>
+      <p>Choose the shortcuts shown above the chart.</p>
+      <div className="bt-timeframe-options">{editableIntervals.map(value=><label key={value}><input type="checkbox" checked={timeframeEditor.includes(value)} onChange={e=>setTimeframeEditor(list=>e.target.checked?[...list,value]:list.filter(v=>v!==value))}/>{timeframeLabel(value)}</label>)}</div>
+      <form className="bt-custom-timeframe-form" onSubmit={event=>{
+        event.preventDefault();
+        const count=Number(customInterval);
+        const value=customUnit==='seconds'?`${count}S`:String(count*(customUnit==='hours'?60:1));
+        if(customUnit==='seconds'?!session.one_second||!isSecondTimeframe(value):!validTimeframe(value)){
+          setTimeframeError(customUnit==='seconds'?'Use a whole number from 1 to 59 seconds.':'Use whole minutes, from 1 minute to 12 hours.');
+          return;
+        }
+        setTimeframeEditor(list=>[...new Set([...list,value])]);
+        setTimeframeError('');
+      }}>
         <Field label="Custom interval"><input aria-label="Custom interval" type="number" min="1" step="1" value={customInterval} onChange={e=>setCustomInterval(e.target.value)}/></Field>
-        <Select label="Interval unit" values={['minutes','hours']} value={customUnit} onChange={e=>setCustomUnit(e.target.value)}/><Button type="submit">Add timeframe</Button>
+        <Select label="Interval unit" values={session.one_second?['seconds','minutes','hours']:['minutes','hours']}
+          value={customUnit} onChange={e=>setCustomUnit(e.target.value)}/><Button type="submit">Add timeframe</Button>
       </form>
       <div className="notice"><strong>New York 4H candles</strong><p>4H opens at 18:00, 22:00, 02:00, 06:00, 10:00 and 14:00 New York time, including daylight saving. Daily, weekly and monthly candles retain their existing calendar boundaries. Contract changes are unadjusted. The first available period can be incomplete.</p></div>
       {timeframeError&&<p role="alert">{timeframeError}</p>}
-      <div className="settings-actions"><Button variant="primary" onClick={async()=>{if(!timeframeEditor.length||timeframeEditor.length>10){setTimeframeError('Choose between 1 and 10 shortcuts.');return}const next=[...timeframeEditor].sort((a,b)=>Number(a)-Number(b));try{await saveLayout(true,{shortcuts:next,...(!next.includes(timeframe)?{timeframe:next[0]}:{})})}catch(e){setTimeframeError(e.message);return}setShortcuts(next);if(!next.includes(timeframe))setTimeframe(next[0]);setTimeframeEditor(null)}}>Save timeframes</Button><Button onClick={()=>setTimeframeEditor(null)}>Cancel</Button></div>
+      <div className="settings-actions"><Button variant="primary" onClick={async()=>{if(!timeframeEditor.length||timeframeEditor.length>shortcutLimit){setTimeframeError(`Choose between 1 and ${shortcutLimit} shortcuts.`);return}const next=[...timeframeEditor].sort((a,b)=>intervalOrder(a)-intervalOrder(b));try{await saveLayout(true,{[shortcutKey]:next,...(!next.includes(timeframe)?{timeframe:next[0]}:{})})}catch(e){setTimeframeError(e.message);return}setShortcuts(next);if(!next.includes(timeframe))setTimeframe(next[0]);setTimeframeEditor(null)}}>Save timeframes</Button><Button onClick={()=>setTimeframeEditor(null)}>Cancel</Button></div>
     </Modal>}
     {toolsEditor&&<Modal title="Favorite tools" onClose={()=>setToolsEditor(false)}><p>Star tools for quick access on the movable chart bar.</p>{drawingTools.map(type=><label className="bt-favorite-tool" key={type}><input type="checkbox" defaultChecked={chartRef.current.drawings.isFavorite(type)} onChange={e=>chartRef.current.drawings.setFavorite(type,e.target.checked)}/>{toolNames[type]}</label>)}</Modal>}
     {sessionRangeEditor&&<SessionRangeSettings value={sessionRangeOptions} onClose={()=>setSessionRangeEditor(false)} onSave={async value=>{await saveLayout(true,{sessionRanges:value});setSessionRangeOptions(value)}}/>}
