@@ -7,7 +7,7 @@ import {PrimusHeader,localSitePreview} from './SiteExperience';
 import {Modal,Button,Notice,Select,Field} from './components';
 import SlidingSelection from './SlidingSelection';
 import ReplayEconomicCalendar from './ReplayEconomicCalendar';
-import {replayCalendar} from './replayResolution';
+import {defaultComparisonCharts,primaryReplayMarket,replayCalendar,switchSessionLayout,switchSessionMarket} from './replayResolution';
 import {clockParts} from './replayClock';
 import ReplayClosePosition from './ReplayClosePosition';
 import BacktestingChart from './BacktestingChart';
@@ -78,7 +78,9 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
    if(chart&&chart.drawings.getTool()!==type)chart.drawings.setTool(type);
   }
  },[]);
- const [listing,setListing]=useState(()=>getCached('/backtesting/sessions')),[active,setActive]=useState(null),[cursor,setCursor]=useState(0);
+ const [listing,setListing]=useState(()=>getCached('/backtesting/sessions')),[active,setActive]=useState(null),[cursor,setCursor]=useState(0),[jumpVersion,setJumpVersion]=useState(0);
+ const [shortcutOverride,setShortcutOverride]=useState(null);
+ const updateShortcuts=useCallback((key,values)=>setShortcutOverride(old=>({...(old||{}),[key]:values})),[]);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState(null);
  const [selectedSessions,setSelectedSessions]=useState([]);
  const [calendarMonth,setCalendarMonth]=useState('');
@@ -155,6 +157,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
    timeframe:(data.session.auto_resolution&&layout?.timeframePreference)||layout?.timeframe||'1',
   }));
   setChartWorkspace({charts,activeChartId:charts.slice(0,count).some(pane=>pane.id===group.activeChartId)?group.activeChartId:'primary',syncCrosshair:Boolean(group.syncCrosshair),syncIntervals:Boolean(group.syncIntervals)});
+  setShortcutOverride(null);
   manualCursor.current=null;
   setContinuationFailure(null);
   setPaneCount(count);latest.current={data,cursor:data.session.cursor};setActive(data);setCursor(data.session.cursor);setSaveError('');history.replaceState({},'',`/backtesting?session=${data.session.id}${new URLSearchParams(location.search).get('drawingDebug')==='1'?'&drawingDebug=1':''}`)
@@ -248,7 +251,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   const ticket=++openingTicket.current;setOpeningStage('Creating replay session…');setBusy(true);setError('');try{const data=await api('/backtesting/sessions',{method:'POST',body:{...values,start_time:oneSecond?values.start_time:values.start_time.slice(0,5),auto_resolution:Boolean(secondDates),pane_count:paneCount,comparison_charts,capital:Number(form.capital),commission:Number(form.commission),slippage:Number(form.slippage)}});await opened(data,ticket);setForm(null)}catch(e){setError(e.message)}finally{setBusy(false)}}
  async function newSession(){setError('');setBusy(true);try{const fresh=await api('/backtesting/sessions');setListing(fresh);const {dates}=replayCalendar(fresh.history,'NQ');const day=dates.includes(fresh.history.sample_day)?fresh.history.sample_day:dates.at(-1)||'';setCalendarMonth(day.slice(0,7));setForm({name:'',day,start_time:'13:30',instrument:'NQ',capital:50000,paneCount:1,comparison_charts:['ES','NQ'],commission:fresh.history.instruments.find(x=>x.symbol==='NQ')?.commission??0.5,slippage:0})}catch(e){setError(e.message)}finally{setBusy(false)}}
  function change(field,value){setForm(f=>({...f,[field]:value}))}
- const primaryMarket={MNQ:'NQ',MES:'ES'}[form?.instrument]||form?.instrument;
+ const primaryMarket=primaryReplayMarket(form?.instrument);
  const comparisonMarkets=['NQ','ES'].includes(primaryMarket)
   ?[primaryMarket,primaryMarket==='NQ'?'ES':'NQ',...(listing.history.qqq_days?.includes(form.day)?['QQQ']:[])]
   :[primaryMarket];
@@ -275,7 +278,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   const selectedPane=visiblePanes.find(pane=>pane.id===chartWorkspace.activeChartId);
   const tradingPane=selectedPane?.symbol===active.session.root?selectedPane.id:visiblePanes.find(pane=>pane.symbol===active.session.root)?.id;
   const selectPane=id=>setChartWorkspace(state=>state.activeChartId===id?state:{...state,activeChartId:id});
-  const common={tradingPane,closeTicket,rollover,contractEnd,dataEnd,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,session:active.session,projection:active.projection,cursor,onCursor:(at,manual)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at)}},onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
+  const common={tradingPane,closeTicket,rollover,contractEnd,dataEnd,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,session:active.session,projection:active.projection,cursor,jumpVersion,onCursor:(at,manual,jump=false)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at);if(jump)setJumpVersion(v=>v+1)}},shortcutOverride,onShortcutsChange:updateShortcuts,onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
   return <>{opening&&loading}<div className={`backtesting-workspace bt-layout${zenMode?' bt-zen':''}`} inert={opening||undefined} style={opening?{position:"fixed",inset:0,visibility:"hidden"}:undefined}>
    <div className="bt-shared-toolbar" ref={setToolbarHost}/>
    {twoCharts&&<SlidingSelection className="bt-mobile-charts" value={chartWorkspace.activeChartId} role="group" aria-label="Show chart">
@@ -327,11 +330,9 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
     <h3 id="bt-market-heading">Market &amp; timing</h3>
     <Select label="Trading market" values={listing.history.instruments.map(item=>({value:item.symbol,label:marketNames[item.symbol]||item.symbol}))}
       value={form.instrument} onChange={e=>{
-        const market=listing.history.instruments.find(item=>item.symbol===e.target.value);
-        const {dates}=replayCalendar(listing.history,market.symbol,comparisonLayout);
-        const day=dates.includes(form.day)?form.day:dates.at(-1)||'';
-        setCalendarMonth(day.slice(0,7));
-        setForm(f=>({...f,minuteOnly:false,compareMarkets:comparisonLayout&&['NQ','MNQ','ES'].includes(market.symbol),start_time:market.default_start||'13:30',instrument:market.symbol,commission:market.commission,day}));
+        const next=switchSessionMarket(form,listing.history,e.target.value);
+        setCalendarMonth(next.day.slice(0,7));
+        setForm(next);
       }}/>
     {form.instrument==='MNQ'&&<small>MNQ simulation uses NQ prices and volume with MNQ sizing ($2 per point) and fees.</small>}
     <div className="bt-session-timing">
@@ -353,28 +354,34 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
     <SlidingSelection className="bt-layout-choices" value={form.paneCount} role="group" aria-labelledby="bt-layout-heading">
       {layoutChoices.map(({count,label})=><button className="bt-layout-choice" key={count} type="button" data-slide-value={count}
         aria-pressed={form.paneCount===count}
-        onClick={()=>setForm(current=>({...current,paneCount:count,compareMarkets:count>1&&current.compareMarkets}))}>
+        onClick={()=>setForm(current=>switchSessionLayout(current,count))}>
         <span className={`bt-layout-preview bt-layout-preview-${count}`} aria-hidden="true">
           {Array.from({length:count},(_,index)=><span key={index}/>)}
         </span>
         {label}
       </button>)}
     </SlidingSelection>
-    {form.paneCount===1&&primaryMarket==='NQ'&&listing.history.nq_one_second_days?.length>0&&
-      <label className="bt-minute-option">
+    {form.paneCount===1&&primaryMarket==='NQ'&&listing.history.nq_one_second_days?.length>0&&(()=>{
+      const disabled=Boolean(form.day)&&!listing.history.available_days.includes(form.day);
+      const hint=disabled?'Requires one-minute data on the selected date.':undefined;
+      return <label className="bt-minute-option" title={hint}>
         <input type="checkbox" checked={Boolean(form.minuteOnly)}
-          disabled={Boolean(form.day)&&!listing.history.available_days.includes(form.day)}
+          disabled={disabled} title={hint}
           onChange={event=>change('minuteOnly',event.target.checked)}/>
         Use minute data only for market switching
-      </label>}
-    {form.paneCount>1&&['NQ','ES'].includes(primaryMarket)&&
-      <label className="bt-minute-option">
+      </label>;
+    })()}
+    {form.paneCount>1&&['NQ','ES'].includes(primaryMarket)&&(()=>{
+      const disabled=Boolean(form.day)&&!listing.history.available_days.includes(form.day);
+      const hint=disabled?'Requires one-minute data on the selected date.':undefined;
+      return <label className="bt-minute-option" title={hint}>
         <input type="checkbox" checked={comparisonLayout}
-          disabled={Boolean(form.day)&&!listing.history.available_days.includes(form.day)}
+          disabled={disabled} title={hint}
           onChange={event=>setForm(current=>({...current,compareMarkets:event.target.checked,
-            comparison_charts:[primaryMarket==='NQ'?'ES':'NQ',primaryMarket]}))}/>
+            comparison_charts:defaultComparisonCharts(current.instrument)}))}/>
         Compare different markets
-      </label>}
+      </label>;
+    })()}
     {comparisonLayout&&<>
       <div className="form-grid two">
         {form.comparison_charts.slice(0,form.paneCount-1).map((symbol,index)=><Select key={index}

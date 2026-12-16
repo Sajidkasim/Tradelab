@@ -39,7 +39,7 @@ const validWatermarkColor = value => typeof value === 'string' && /^#(?:[\da-f]{
 const priceDecimalsFor = sym => sym === 'XAUUSD' ? 3 : ['EURUSD','GBPUSD'].includes(sym) ? 5 : 2;
 const pad2 = n => String(n).padStart(2, '0');
 
-export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, onCursor, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
+export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, jumpVersion=0, onCursor, shortcutOverride=null, onShortcutsChange, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
   const drawingGeometry=useRef(null);
   const [drawingEditor,setDrawingEditor]=useState(null);
   const [drawingMenu,setDrawingMenu]=useState(null);
@@ -78,12 +78,21 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const [marketVersion,setMarketVersion]=useState(0);
   const failedMarket=useRef(null);
   const jumpToLatest=useRef(false);
+  const lastJumpVersion=useRef(jumpVersion);
+  if(jumpVersion!==lastJumpVersion.current){lastJumpVersion.current=jumpVersion;jumpToLatest.current=true}
   const shortcutKey=session.one_second?'secondShortcuts':'shortcuts';
   const [preferences,setPreferences]=useState(()=>({
     shortcuts:savedTimeframes(JSON.stringify(layout.shortcuts)),
     secondShortcuts:layout.secondShortcuts?savedTimeframes(JSON.stringify(layout.secondShortcuts),true)
       :[...SECOND_TIMEFRAMES,...savedTimeframes(JSON.stringify(layout.shortcuts))],
   }));
+  useEffect(()=>{
+    if(!shortcutOverride)return;
+    setPreferences(old=>{
+      const next={...old,...shortcutOverride};
+      return JSON.stringify(next)===JSON.stringify(old)?old:next;
+    });
+  },[shortcutOverride]);
   const preferredShortcuts=preferences[shortcutKey];
   const shortcuts=session.auto_resolution&&!preferredShortcuts.includes(timeframe)
     ?[timeframe,...preferredShortcuts]:preferredShortcuts;
@@ -316,7 +325,13 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       });
       return;
     }
-    if (chart.market.symbol === `practice:${market.contract}` && chart.market.timeframe === timeframe && lastRendered.current===bars) return;
+    if (chart.market.symbol === `practice:${market.contract}` && chart.market.timeframe === timeframe && lastRendered.current===bars) {
+      if (jumpToLatest.current) {
+        scrollReplayToLatest(chart, {resetPriceScale: true});
+        jumpToLatest.current = false;
+      }
+      return;
+    }
     const previousSymbol = chart.market.symbol;
     const wanted=`practice:${market.contract}`;
     if(failedMarket.current===wanted+'|'+timeframe)return;
@@ -340,13 +355,24 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     if(same){setBusy(false);return}
     const currentView=captureReplayView(chart);symbolViews.current.set(previousSymbol,currentView);
     const snapshot=previousSymbol===wanted?currentView:symbolViews.current.get(wanted)||({...currentView,price:null});
-    historyFeed.current.anchor=snapshot?.tail?null:(snapshot?.to??null);
+    const wantJump=jumpToLatest.current;
+    historyFeed.current.anchor=(wantJump||snapshot?.tail)?null:(snapshot?.to??null);
     marketRequest.current={symbol:wanted,timeframe};
     const switchStarted=performance.now();
     marketSettled.current=historyFeed.current.initial(symbol,timeframe).then(()=>{if(selection.current.symbol!==symbol||selection.current.timeframe!==timeframe)return;drawingGeometry.current?.trace?.('before');return chart.setMarket({symbol:wanted,timeframe})}).then(()=>{
-      if(chartRef.current===chart&&selection.current.symbol===symbol&&selection.current.timeframe===timeframe){restoreReplayView(chart,snapshot);drawingGeometry.current?.trace?.('after');lastRendered.current=historyFeed.current.view(symbol,timeframe)||[];renderedHours.current=qqqHours;setBusy(false);syncStudies()}
+      if(chartRef.current===chart&&selection.current.symbol===symbol&&selection.current.timeframe===timeframe){
+        if(wantJump||jumpToLatest.current){scrollReplayToLatest(chart,{resetPriceScale:true});jumpToLatest.current=false}
+        else restoreReplayView(chart,snapshot);
+        drawingGeometry.current?.trace?.('after');lastRendered.current=historyFeed.current.view(symbol,timeframe)||[];renderedHours.current=qqqHours;setBusy(false);syncStudies();
+      }
     }).catch(e=>{if(chartRef.current===chart&&e.name!=='AbortError'){failedMarket.current=wanted+'|'+timeframe;setError(e.message);setBusy(false)}}).finally(()=>{recordTiming('switch:'+timeframe,switchStarted);marketRequest.current=null;if(chartRef.current===chart)setMarketVersion(value=>value+1)});
-  }, [ready, market, symbol, timeframe, qqqHours, bars, replayTime, syncStudies, follow,marketVersion]);
+  }, [ready, market, symbol, timeframe, qqqHours, bars, replayTime, syncStudies, follow, marketVersion, jumpVersion]);
+
+  useEffect(()=>{
+    if(!selected||!toolbarHost)return;
+    const activeButton=toolbarHost.querySelector('.bt-timeframes button[aria-pressed="true"]');
+    if(typeof activeButton?.scrollIntoView==='function')activeButton.scrollIntoView({block:'nearest',inline:'nearest'});
+  },[selected,toolbarHost,timeframe,shortcuts]);
 
   useEffect(()=>{if(!busy&&(ready||error))reportReady(paneId)},[ready,busy,error,paneId,reportReady]);
 
@@ -535,7 +561,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </div>
 
       <div className="bt-tb-group bt-tb-timeframes">
-        {session.auto_resolution&&<small role="status" title="Execution data for this UTC date">{session.instrument==='MNQ'?'MNQ · NQ prices':'NQ'} · {session.one_second?'1s':'1m'} data</small>}
+        {session.auto_resolution&&<small className="bt-data-badge" role="status" title="Execution data for this UTC date">{session.instrument==='MNQ'?'MNQ · NQ prices':'NQ'} · {session.one_second?'1s':'1m'} data</small>}
         {Object.keys(sample.markets).length>1 && <div className="bt-market"><Select label="Market" values={Object.keys(sample.markets)} value={symbol} disabled={!ready || busy} onChange={e => setSymbol(e.target.value)}/></div>}
         <SlidingSelection className="bt-timeframes" value={timeframe} role="group" aria-label="Chart timeframe">
           {shortcuts.map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
@@ -545,7 +571,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </div>
 
       <div className="bt-tb-group">
-        <button aria-label="Indicators" className="bt-indicators-button" disabled={!ready || busy} onClick={openIndicators}><ChartNoAxesCombined size={15}/><span>Indicators</span></button>
+        <button aria-label="Indicators" title="Indicators" className="bt-indicators-button" disabled={!ready || busy} onClick={openIndicators}><ChartNoAxesCombined size={15}/><span>Indicators</span></button>
         {!secondary&&<button className="bt-icon" aria-label="Drawing favorites" title="Favorite drawing tools" disabled={!ready||busy} onClick={()=>setToolsEditor(true)}><Star size={15}/></button>}
         <button className="bt-icon" aria-label="Select drawings" onClick={()=>selectDrawingTool(null)} title="Cursor / Select drawings (Esc)"><MousePointer2 size={15}/></button>
       </div>
@@ -568,7 +594,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         {twoCharts&&<button className="bt-icon" aria-label="Sync crosshair" title={`Sync crosshair (${chartGroup.syncCrosshair?'On':'Off'})`} aria-pressed={chartGroup.syncCrosshair} onClick={onToggleCrosshair}><Crosshair size={15}/></button>}
         <span className="bt-toolbar-sep" aria-hidden="true"/>
         <button aria-pressed={follow} aria-label="Follow price" title="Follow new candles while keeping your zoom" onClick={()=>setFollow(v=>!v)}><Scan size={14}/><span className="bt-follow-label">{follow?'Follow':'Locked'}</span></button>
-        <button type="button" ref={newsToggle} aria-label="Economic news" aria-expanded={newsOpen} aria-controls={newsOpen?'bt-replay-news':undefined} onClick={onToggleNews}><Newspaper size={14}/><span>News</span></button>
+        <button type="button" ref={newsToggle} aria-label="Economic news" title="Economic news" aria-expanded={newsOpen} aria-controls={newsOpen?'bt-replay-news':undefined} onClick={onToggleNews}><Newspaper size={14}/><span>News</span></button>
         <button type="button" className={`bt-snap-btn${snapState==='saved'||snapState==='downloaded'?' is-done':''}`} aria-label="Snap chart to journal" title="Snap chart to today’s Daily Journal" disabled={!ready||busy||snapState==='saving'} onClick={snapChartToJournal}><Camera size={14}/><span>{snapState==='saving'?'…':snapState==='saved'?'Saved':snapState==='downloaded'?'Saved':'Snap'}</span></button>
         {onToggleZen&&<button type="button" className="bt-icon" aria-label="Zen focus mode" aria-pressed={zenMode} title="Zen Focus Mode (F)" onClick={onToggleZen}><Tv2 size={15}/></button>}
         <button disabled={!ready || busy} className="bt-icon" aria-label="Fit chart to session" title="Fit session" onClick={() => chartRef.current?.setVisibleRangePreset('ALL')}><Scan size={15}/></button>
@@ -613,7 +639,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} manageAtRoll={(contractEnd||dataEnd)&&!sessionBusy} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}
       {error && <div className="bt-error" role="alert"><span>{error}</span>{failedMarket.current&&<button onClick={()=>{failedMarket.current=null;setError('');setMarketVersion(n=>n+1)}}>Retry chart history</button>}<button aria-label="Dismiss chart message" onClick={() => setError('')}><X size={16}/></button></div>}
     </main>
-    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>{jumpToLatest.current=true;onCursor(at,true)}} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} canAdvance={canAdvance} rollover={rollover} contractEnd={contractEnd||dataEnd} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}
+    {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>onCursor(at,true,true)} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} canAdvance={canAdvance} rollover={rollover} contractEnd={contractEnd||dataEnd} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}
     <footer className="bt-clock-footer">
       <time dateTime={new Date(replayTime+barMs).toISOString()} aria-label="Replay time">{clockParts(replayTime+barMs,clockZone).day} · {replayClockLabel(replayTime+barMs,clockZone)}</time>
       {symbol==='QQQ'&&<Select label="QQQ trading session" value={qqqHours} disabled={!ready||busy}
@@ -658,7 +684,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </form>
       <div className="notice"><strong>New York 4H candles</strong><p>4H opens at 18:00, 22:00, 02:00, 06:00, 10:00 and 14:00 New York time, including daylight saving. Daily, weekly and monthly candles retain their existing calendar boundaries. Contract changes are unadjusted. The first available period can be incomplete.</p></div>
       {timeframeError&&<p role="alert">{timeframeError}</p>}
-      <div className="settings-actions"><Button variant="primary" onClick={async()=>{if(!timeframeEditor.length||timeframeEditor.length>shortcutLimit){setTimeframeError(`Choose between 1 and ${shortcutLimit} shortcuts.`);return}const next=[...timeframeEditor].sort((a,b)=>intervalOrder(a)-intervalOrder(b));try{await saveLayout(true,{[shortcutKey]:next,...(!next.includes(timeframe)?{timeframe:next[0]}:{})})}catch(e){setTimeframeError(e.message);return}setShortcuts(next);if(!next.includes(timeframe))setTimeframe(next[0]);setTimeframeEditor(null)}}>Save timeframes</Button><Button onClick={()=>setTimeframeEditor(null)}>Cancel</Button></div>
+      <div className="settings-actions"><Button variant="primary" onClick={async()=>{if(!timeframeEditor.length||timeframeEditor.length>shortcutLimit){setTimeframeError(`Choose between 1 and ${shortcutLimit} shortcuts.`);return}const next=[...timeframeEditor].sort((a,b)=>intervalOrder(a)-intervalOrder(b));try{await saveLayout(true,{[shortcutKey]:next,...(!next.includes(timeframe)?{timeframe:next[0]}:{})})}catch(e){setTimeframeError(e.message);return}setShortcuts(next);onShortcutsChange?.(shortcutKey,next);if(!next.includes(timeframe))setTimeframe(next[0]);setTimeframeEditor(null)}}>Save timeframes</Button><Button onClick={()=>setTimeframeEditor(null)}>Cancel</Button></div>
     </Modal>}
     {toolsEditor&&<Modal title="Favorite tools" onClose={()=>setToolsEditor(false)}><p>Star tools for quick access on the movable chart bar.</p>{drawingTools.map(type=><label className="bt-favorite-tool" key={type}><input type="checkbox" defaultChecked={chartRef.current.drawings.isFavorite(type)} onChange={e=>chartRef.current.drawings.setFavorite(type,e.target.checked)}/>{toolNames[type]}</label>)}</Modal>}
     {sessionRangeEditor&&<SessionRangeSettings value={sessionRangeOptions} onClose={()=>setSessionRangeEditor(false)} onSave={async value=>{await saveLayout(true,{sessionRanges:value});setSessionRangeOptions(value)}}/>}

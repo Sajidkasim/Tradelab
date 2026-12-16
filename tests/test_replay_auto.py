@@ -202,3 +202,79 @@ def test_auto_layout_defaults_to_one_minute_and_persists_before_chart_load(local
     assert {data[key]['timeframe'] for key in ['layout','layout_secondary','layout_tertiary']}=={'1'}
     reopened=client.get(base+'/'+data['session']['id']).json()
     assert reopened['layout']==data['layout']
+
+
+def test_hosted_auto_seconds_single_flight_deduplicates_concurrent_reads(tmp_path, monkeypatch, mixed):
+    import hashlib
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from io import BytesIO
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from core.db import Database
+
+    content = (tmp_path / f'{mixed[0]}.json.gz').read_bytes()
+    digest = hashlib.sha256(content).hexdigest()
+    key = nq_seconds.object_key(mixed[0], digest)
+    monkeypatch.setattr(nq_seconds, 'hosted_index', lambda: {mixed[0]: digest})
+    manifest_path = tmp_path / 'minute-manifest.json'
+    manifest_path.write_text(json.dumps({'days': {}, 'charts': 'test'}))
+
+    db = Database(str(tmp_path / 'concurrent.db'))
+    db.init()
+    member = {'key': 'owner'}
+
+    def make_app(reads, delay=0.0):
+        def get_object(*, Bucket, Key):
+            assert Bucket == 'private'
+            assert Key == key
+            if delay:
+                time.sleep(delay)
+            reads.append(Key)
+            return {'Body': BytesIO(content)}
+
+        app = FastAPI()
+        app.state.workspaces = SimpleNamespace(
+            workspace_lock=lambda _: threading.RLock(),
+            database=lambda _: db,
+            bump=lambda _: None,
+        )
+        app.state.image_storage = SimpleNamespace(client=SimpleNamespace(get_object=get_object))
+        replay_sessions.mount(
+            app,
+            SimpleNamespace(
+                local=False,
+                replay_enabled=True,
+                r2_ready=True,
+                r2_bucket='private',
+                replay_manifest=str(manifest_path),
+                replay_archive_manifest='',
+            ),
+            lambda: member,
+        )
+        return app
+
+    setup_reads = []
+    with TestClient(make_app(setup_reads), headers={'X-Primus-Replay-Wire': 'columns-v1'}) as client:
+        created = client.post(
+            '/api/backtesting/sessions',
+            json=dict(day=mixed[0], auto_resolution=True, instrument='MNQ', start_time='00:00:01', pane_count=3),
+        )
+        assert created.status_code == 200, created.text
+        sid = created.json()['session']['id']
+
+    # Cold cache on a fresh server instance: 3 concurrent chart-history pane loads must share 1 R2 read.
+    cold_reads = []
+    cold_app = make_app(cold_reads, delay=0.05)
+    with TestClient(cold_app, headers={'X-Primus-Replay-Wire': 'columns-v1'}) as client:
+        def fetch_pane(tf):
+            res = client.get(f'/api/backtesting/sessions/{sid}/chart-history', params={'root': 'NQ', 'timeframe': tf, 'cursor': 3})
+            assert res.status_code == 200, res.text
+            return res.json()
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(fetch_pane, ['1', '5', '15S']))
+        assert all(result['bars'] for result in results)
+        assert len(cold_reads) == 1

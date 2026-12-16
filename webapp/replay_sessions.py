@@ -354,6 +354,9 @@ def mount(app,config,workspace):
         data={'history_version':2,'markets':{'NQ':market}}
         return data,sha256(json.dumps(data,separators=(',',':')).encode()).hexdigest()
 
+    second_price_locks={}
+    second_price_guard=threading.Lock()
+
     def auto_day(day,seconds):
         index=ROOT/'replay-index.db'
         if not seconds and config.local and index.is_file():
@@ -368,9 +371,25 @@ def mount(app,config,workspace):
             identity=('auto',day,path.stat().st_mtime_ns if config.local else hosted_index().get(day))
             cached=second_price_cache.get(identity)
             if cached is not None:return cached
-            source=history(day,'NQ',True)
-            second_price_cache.put(identity,source)
-            return source
+            with second_price_guard:
+                entry=second_price_locks.get(identity)
+                if entry is None:
+                    entry=[threading.Lock(),0]
+                    second_price_locks[identity]=entry
+                entry[1]+=1
+                lock=entry[0]
+            try:
+                with lock:
+                    cached=second_price_cache.get(identity)
+                    if cached is not None:return cached
+                    source=history(day,'NQ',True)
+                    second_price_cache.put(identity,source)
+                    return source
+            finally:
+                with second_price_guard:
+                    entry[1]-=1
+                    if entry[1]==0 and second_price_locks.get(identity) is entry:
+                        del second_price_locks[identity]
         return history(day,'NQ')
 
     @byte_cache(12*1024*1024,entries=128)

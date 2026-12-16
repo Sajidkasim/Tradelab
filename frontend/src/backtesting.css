@@ -335,9 +335,19 @@ body:has(.backtesting-workspace){overflow:hidden}
 }
 .bt-tb-timeframes {
   flex: 0 1 auto;
-  min-width: 235px;
+  min-width: 180px;
 }
 .bt-tb-timeframes > :is(small,.bt-market) { flex-shrink:0; white-space:nowrap; }
+.bt-data-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--bt-muted);
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--bt-bg);
+  border: 1px solid var(--bt-border);
+  margin-right: 4px;
+}
 .bt-tb-timeframes .bt-timeframes {
   flex: 0 1 auto;
   min-width: 0;
@@ -385,10 +395,22 @@ body:has(.backtesting-workspace){overflow:hidden}
 @media (max-width: 1400px) {
   .bt-toolbar { gap: 6px; padding: 0 8px; }
   .bt-tb-group { padding-right: 6px; gap: 3px; }
-  .bt-toolbar .bt-brand span { display: none; }
-  .bt-market { width: 64px; }
   .bt-toolbar button, .bt-toolbar .button { padding: 0 6px; }
+  .bt-toolbar .bt-back span,
+  .bt-toolbar .bt-brand span,
+  .bt-tools button[aria-label="Follow price"] span,
+  .bt-tools button[aria-label="Economic news"] span,
+  .bt-tools .bt-snap-btn span { display: none; }
+  .bt-toolbar .bt-back,
+  .bt-tools button[aria-label="Follow price"],
+  .bt-tools button[aria-label="Economic news"],
+  .bt-tools .bt-snap-btn { width: 29px; min-width: 29px; padding: 0; }
+  .bt-market { width: 64px; }
   .bt-timeframes button { min-width: 24px; padding: 0 5px; }
+}
+@media (max-width: 1200px) {
+  .bt-toolbar .bt-indicators-button span { display: none; }
+  .bt-toolbar .bt-indicators-button { width: 29px; min-width: 29px; padding: 0; }
 }
 .bt-tools {
   border-left: 0;
@@ -491,6 +513,10 @@ body:has(.backtesting-workspace){overflow:hidden}
   max-width: calc(100% - 130px);
   overflow: hidden;
 }
+.bt-chart-pane:not([data-pane-id="primary"]) .bt-ohlc-bar {
+  left: 10px;
+  max-width: calc(100% - 86px);
+}
 .bt-ohlc-sym {
   font-size: 11px;
   font-weight: 700;
@@ -509,6 +535,8 @@ body:has(.backtesting-workspace){overflow:hidden}
   border-radius: 5px;
   background: color-mix(in srgb, var(--bt-border) 85%, transparent);
   color: var(--bt-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .bt-ohlc-bar .bt-pane-tag.is-active {
   background: #26a69a;
@@ -528,6 +556,8 @@ body:has(.backtesting-workspace){overflow:hidden}
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 .bt-ohlc-vals i {
   font-style: normal;
@@ -712,6 +742,7 @@ body:has(.backtesting-workspace){overflow:hidden}
   .bt-session-timing { grid-template-columns:minmax(0,1fr); }
 }
 .bt-minute-option { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--tl-ink2); }
+.bt-minute-option:has(input:disabled) { opacity:.6; cursor:not-allowed; }
 .bt-minute-option input[type="checkbox"] { width:16px; height:16px; margin:0; accent-color:var(--desk-focus); }
 .bt-date-field { margin:0; }
 .bt-date-field > label { font-size:13px; font-weight:600; color:var(--tl-ink2); }
