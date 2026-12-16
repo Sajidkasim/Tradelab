@@ -72,3 +72,49 @@ test('drawing settings auto-save on outside click, stay open when dragging out, 
  await expect(menu).toBeHidden();
  await expect(flyout).toBeHidden();
 });
+
+test('drawings stay synced across multi-pane charts showing the same market',async({page})=>{
+ await page.goto('http://127.0.0.1:8119/backtesting');
+ await page.getByRole('button',{name:'New session',exact:true}).click();
+ await page.getByRole('button',{name:'Side by side',exact:true}).click();
+ await page.getByRole('button',{name:'Open session',exact:true}).click();
+ const panes=page.locator('.bt-chart-pane');
+ await expect(panes).toHaveCount(2);
+ await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText(['Chart ready','Chart ready'],{timeout:15000});
+
+ // Set both panes to the same market (NQ) if the secondary pane defaulted to ES.
+ const secondaryPane=panes.nth(1);
+ await secondaryPane.click({position:{x:20,y:20}});
+ const marketSelect=page.getByRole('combobox',{name:'Market'});
+ if(await marketSelect.count()){
+  if((await marketSelect.textContent())?.trim()!=='NQ'){
+   await marketSelect.click();
+   await page.getByRole('option',{name:'NQ',exact:true}).click();
+  }
+ }
+
+ // Switch primary pane to 5m and draw a horizontal line on primary.
+ const primaryPane=panes.nth(0);
+ await primaryPane.click({position:{x:20,y:20}});
+ const primaryChart=primaryPane.locator('.replay-chart');
+ const box=await primaryChart.boundingBox();
+ const lineY=Math.round(box.height*0.4);
+ await page.getByRole('button',{name:'Lines',exact:true}).click();
+ await primaryChart.click({position:{x:140,y:lineY}});
+ await primaryChart.click({position:{x:300,y:lineY}});
+ await page.getByRole('button',{name:'Select drawings',exact:true}).click();
+
+ // Save and verify both primary and secondary persisted the exact same synced drawing!
+ await page.getByRole('button',{name:'Save session',exact:true}).click();
+ const sid=new URL(page.url()).searchParams.get('session');
+ await expect.poll(async()=>{
+  const saved=await (await page.request.get(`http://127.0.0.1:8119/api/backtesting/sessions/${sid}/layouts`)).json();
+  const primaryIds=Object.values(saved.layout?.drawings||{}).flatMap(doc=>doc.drawings||[]).map(d=>d.id);
+  const secondaryIds=Object.values(saved.layout_secondary?.drawings||{}).flatMap(doc=>doc.drawings||[]).map(d=>d.id);
+  return {primaryIds,secondaryIds};
+ },{timeout:15000}).toMatchObject({primaryIds:[expect.any(String)],secondaryIds:[expect.any(String)]});
+ const saved=await (await page.request.get(`http://127.0.0.1:8119/api/backtesting/sessions/${sid}/layouts`)).json();
+ const primaryIds=Object.values(saved.layout.drawings).flatMap(doc=>doc.drawings).map(d=>d.id);
+ const secondaryIds=Object.values(saved.layout_secondary.drawings).flatMap(doc=>doc.drawings).map(d=>d.id);
+ expect(secondaryIds).toEqual(primaryIds);
+});

@@ -17,6 +17,7 @@ import compassLogo from '../../assets/primus-compass.png';
 import {prepareReplayCharts} from './prepareReplayCharts';
 import './backtesting.css';
 import {changePane,toggleIntervalSync} from './replayPreferences';
+import {broadcastSharedDrawings,mergeSharedDrawings} from './replayDrawingSync';
 const cash=value=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(value);
 const clock=value=>new Date(value).toLocaleTimeString('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit'});
 
@@ -91,9 +92,18 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
  const [chartWorkspace,setChartWorkspace]=useState({charts:[],activeChartId:'primary',syncCrosshair:false,syncIntervals:false});
  const [toolbarHost,setToolbarHost]=useState(null),[controlsHost,setControlsHost]=useState(null);
  const chartInstances=useRef({}),crosshairSync=useRef(false);
+ const sharedDrawings=useRef({}),drawingSyncReceivers=useRef({});
  crosshairSync.current=chartWorkspace.syncCrosshair;
  const updatePane=useCallback((id,patch)=>setChartWorkspace(state=>changePane(state,id,patch)),[]);
  const registerChart=useCallback((id,chart)=>{chartInstances.current[id]=chart},[]);
+ const registerDrawingSync=useCallback((id,apply)=>{
+  if(apply)drawingSyncReceivers.current[id]=apply;
+  else delete drawingSyncReceivers.current[id];
+ },[]);
+ const getSharedDrawings=useCallback(marketSymbol=>sharedDrawings.current[marketSymbol]||null,[]);
+ const syncDrawings=useCallback((paneId,marketSymbol,doc)=>{
+  broadcastSharedDrawings(sharedDrawings.current,drawingSyncReceivers.current,paneId,marketSymbol,doc);
+ },[]);
  const syncPointer=useCallback((id,event)=>{if(!crosshairSync.current)return;for(const [other,chart] of Object.entries(chartInstances.current))if(other!==id)chart?.renderer.setExternalCrosshair(event.time??null,null)},[]);
  function toggleCrosshair(){setChartWorkspace(state=>({...state,syncCrosshair:!state.syncCrosshair}));for(const chart of Object.values(chartInstances.current))chart?.renderer.setExternalCrosshair(null)}
  async function setLayoutCount(count){
@@ -137,14 +147,15 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   if(!data.session.auto_resolution)await prepareReplayCharts(data.sample);
   if(ticket!==openingTicket.current)return;
   setOpeningStage('Preparing candle chart…');
-  setRenderedPanes({});
-  drawingTool.current=null;
-  const group=data.layout?.chartGroup||{};
-  setSplitPercent(savedSplit(group.splitPercent,50));
-  setThreeWidth(savedSplit(group.threeWidth,64));
-  setThreeHeight(savedSplit(group.threeHeight,50));
-  const count=[1,2,3].includes(group.paneCount)?group.paneCount:
-   data.layout?.split?2:1+(data.session.comparison_charts?.length||0);
+   setRenderedPanes({});
+   drawingTool.current=null;
+   const group=data.layout?.chartGroup||{};
+   setSplitPercent(savedSplit(group.splitPercent,50));
+   setThreeWidth(savedSplit(group.threeWidth,64));
+   setThreeHeight(savedSplit(group.threeHeight,50));
+   const count=[1,2,3].includes(group.paneCount)?group.paneCount:
+    data.layout?.split?2:1+(data.session.comparison_charts?.length||0);
+   sharedDrawings.current=mergeSharedDrawings([data.layout,data.layout_secondary,data.layout_tertiary].slice(0,count));
   const available=Object.keys(data.sample.markets);
   const sameMarket=data.session.initial_pane_count!=null||data.session.auto_resolution||data.session.one_second;
   const charts=[
@@ -278,7 +289,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   const selectedPane=visiblePanes.find(pane=>pane.id===chartWorkspace.activeChartId);
   const tradingPane=selectedPane?.symbol===active.session.root?selectedPane.id:visiblePanes.find(pane=>pane.symbol===active.session.root)?.id;
   const selectPane=id=>setChartWorkspace(state=>state.activeChartId===id?state:{...state,activeChartId:id});
-  const common={tradingPane,closeTicket,rollover,contractEnd,dataEnd,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,contractRolls:active.contract_rolls||{},session:active.session,projection:active.projection,cursor,jumpVersion,onCursor:(at,manual,jump=false)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at);if(jump)setJumpVersion(v=>v+1)}},shortcutOverride,onShortcutsChange:updateShortcuts,onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
+  const common={tradingPane,closeTicket,rollover,contractEnd,dataEnd,newsOpen,newsToggle,onToggleNews:()=>setNewsOpen(value=>!value),zenMode,onToggleZen:()=>setZenMode(value=>!value),onOpenClose:()=>setCloseTicket(true),reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,owner:identity?.owner===true,theme,onThemeToggle,twoCharts,paneCount,onLayoutCount:setLayoutCount,journal:active.journal||{},sample:active.sample,contractRolls:active.contract_rolls||{},session:active.session,projection:active.projection,cursor,jumpVersion,onCursor:(at,manual,jump=false)=>{if(!locked.current){if(manual&&at>latest.current.cursor)manualCursor.current={sid:active.session.id,at};latest.current.cursor=at;setCursor(at);if(jump)setJumpVersion(v=>v+1)}},shortcutOverride,onShortcutsChange:updateShortcuts,onContinue:continueSession,onAction:action,onSessionBack:leave,onSave:save,saving,saveError,sessionBusy:busy,toolbarHost,controlsHost,onPaneChange:updatePane,registerChart,registerDrawingSync,getSharedDrawings,onDrawingsSync:syncDrawings,onCrosshair:syncPointer,chartGroup:{paneCount,splitPercent,threeWidth,threeHeight,activeChartId:chartWorkspace.activeChartId,syncCrosshair:chartWorkspace.syncCrosshair,syncIntervals:chartWorkspace.syncIntervals},onToggleIntervals:()=>setChartWorkspace(toggleIntervalSync),onToggleCrosshair:toggleCrosshair};
   return <>{opening&&loading}<div className={`backtesting-workspace bt-layout${zenMode?' bt-zen':''}`} inert={opening||undefined} style={opening?{position:"fixed",inset:0,visibility:"hidden"}:undefined}>
    <div className="bt-shared-toolbar" ref={setToolbarHost}/>
    {twoCharts&&<SlidingSelection className="bt-mobile-charts" value={chartWorkspace.activeChartId} role="group" aria-label="Show chart">

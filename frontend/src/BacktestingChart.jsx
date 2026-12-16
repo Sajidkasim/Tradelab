@@ -14,6 +14,7 @@ import {activeContractAt} from './replayContractRolls';
 import {sessionOptions} from './replaySessionRanges';
 import {recordTiming} from './replayTiming';
 import {drawingSignature,installDrawingPerformance,latestLayoutWriter} from './replayDrawingPerformance';
+import {drawingsEqual} from './replayDrawingSync';
 import {installCrispCandleRendering} from './replayCandleRendering';
 import {ReplayHistoryFeed} from './ReplayHistoryFeed';
 import {streamReplayBars} from './replayChartStream';
@@ -45,7 +46,7 @@ const validWatermarkColor = value => typeof value === 'string' && /^#(?:[\da-f]{
 const priceDecimalsFor = sym => sym === 'XAUUSD' ? 3 : ['EURUSD','GBPUSD'].includes(sym) ? 5 : 2;
 const pad2 = n => String(n).padStart(2, '0');
 
-export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, contractRolls={}, session, projection, cursor, jumpVersion=0, onCursor, shortcutOverride=null, onShortcutsChange, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
+export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, contractRolls={}, session, projection, cursor, jumpVersion=0, onCursor, shortcutOverride=null, onShortcutsChange, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,registerDrawingSync,getSharedDrawings,onDrawingsSync,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
   const drawingGeometry=useRef(null);
   const [drawingEditor,setDrawingEditor]=useState(null);
   const [drawingMenu,setDrawingMenu]=useState(null);
@@ -113,7 +114,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const [busy, setBusy] = useState(true), [error, setError] = useState('');
   const [picker, setPicker] = useState(false), [search, setSearch] = useState('');
   const [catalog, setCatalog] = useState([]), [studies, setStudies] = useState([]);
-  const host = useRef(null), chartRef = useRef(null), drawings = useRef({...layout.drawings});
+  const host = useRef(null), chartRef = useRef(null), drawings = useRef({...layout.drawings}), applyingDrawingSync = useRef(false);
   const savedDrawings = useRef(null);
   if (!savedDrawings.current) savedDrawings.current = {signature: drawingSignature(layout.drawings), revision: layout.drawingRevision};
   const feed=useRef(null),lastLayout=useRef(''),layoutQueue=useRef(Promise.resolve());
@@ -268,7 +269,43 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       unsubscribers.push(chart.on('drawing:snap', ({mode})=>selectMagnetMode(mode)));
       const removeDrawingInteractions=installReplayDrawingInteractions(chart,openDrawingEditor,host.current,setDrawingMenu);
       unsubscribers.push(chart.on('drawing:tool', ({type})=>selectDrawingTool(type)));
-      if(layout.drawings?.[chart.market.symbol])chart.drawings.fromJSON(layout.drawings[chart.market.symbol]);
+      const initialDoc = getSharedDrawings?.(chart.market.symbol) || layout.drawings?.[chart.market.symbol];
+      if (initialDoc) {
+        drawings.current[chart.market.symbol] = initialDoc;
+        chart.drawings.fromJSON(initialDoc);
+      }
+      registerDrawingSync?.(paneId, (marketSymbol, doc) => {
+        if (!chartRef.current || chartRef.current.market.symbol !== marketSymbol) return false;
+        drawings.current[marketSymbol] = doc;
+        if (drawingsEqual(chartRef.current.drawings.toJSON(), doc)) return false;
+        applyingDrawingSync.current = true;
+        try {
+          chartRef.current.drawings.fromJSON(doc);
+        } finally {
+          applyingDrawingSync.current = false;
+        }
+        dirtyLayout();
+        return true;
+      });
+      unsubscribers.push(() => registerDrawingSync?.(paneId, null));
+      const pushDrawingsSync = () => {
+        if (applyingDrawingSync.current || !chartRef.current) return;
+        const marketSymbol = chartRef.current.market.symbol;
+        const doc = chartRef.current.drawings.toJSON();
+        drawings.current[marketSymbol] = doc;
+        onDrawingsSync?.(paneId, marketSymbol, doc);
+      };
+      for (const event of ['drawing:created', 'drawing:edited', 'drawing:removed']) {
+        unsubscribers.push(chart.on(event, pushDrawingsSync));
+      }
+      const drawingCtrl = chart.drawings?.ctrl;
+      if (drawingCtrl && typeof drawingCtrl.undo === 'function' && typeof drawingCtrl.redo === 'function') {
+        const origUndo = drawingCtrl.undo;
+        const origRedo = drawingCtrl.redo;
+        drawingCtrl.undo = function () { const r = origUndo.apply(this, arguments); pushDrawingsSync(); dirtyLayout(); return r; };
+        drawingCtrl.redo = function () { const r = origRedo.apply(this, arguments); pushDrawingsSync(); dirtyLayout(); return r; };
+        unsubscribers.push(() => { drawingCtrl.undo = origUndo; drawingCtrl.redo = origRedo; });
+      }
       for(const item of layout.studies||[])if(item.type&&item.type!=='volume'){const h=chart.addNativeIndicator(item.type,{inputs:item.inputs||{}});visibility.current.rules.set(h.id,{maximum:item.maximum||'',visible:item.visible!==false})}
       visibility.current.apply(chart,current.timeframe);
       setPriceScale(chart.renderer.getConfig().priceScale);
@@ -381,8 +418,12 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     }
     setBusy(true);setError('');
     if(previousSymbol!==wanted){
-      drawings.current[previousSymbol]=chart.drawings.toJSON();
-      chart.drawings.fromJSON(drawings.current[wanted]||{version:1,drawings:[]});
+      const prevDoc=chart.drawings.toJSON();
+      drawings.current[previousSymbol]=prevDoc;
+      onDrawingsSync?.(paneId,previousSymbol,prevDoc);
+      const nextDoc=getSharedDrawings?.(wanted)||drawings.current[wanted]||{version:1,drawings:[]};
+      drawings.current[wanted]=nextDoc;
+      chart.drawings.fromJSON(nextDoc);
     }
     if(same){setBusy(false);return}
     const currentView=captureReplayView(chart);symbolViews.current.set(previousSymbol,currentView);
@@ -489,7 +530,11 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   useEffect(()=>{if(wasPlaying.current&&!playing&&!secondary)saveLayout().then(saveOtherLayout).then(onSave).catch(()=>{});wasPlaying.current=playing},[playing]);
   function deleteAllDrawings(){
     const chart=chartRef.current;if(!chart)return;
-    chart.drawings.removeMany(chart.drawings.all().map(d=>d.id));drawings.current[chart.market.symbol]=chart.drawings.toJSON();setClearDrawings(false);
+    chart.drawings.removeMany(chart.drawings.all().map(d=>d.id));
+    const cleared=chart.drawings.toJSON();
+    drawings.current[chart.market.symbol]=cleared;
+    onDrawingsSync?.(paneId,chart.market.symbol,cleared);
+    setClearDrawings(false);
     saveLayout().catch(e=>setError(e.message));
   }
   function openIndicators() {
