@@ -2,6 +2,7 @@ import React, {memo, useEffect, useId, useState} from 'react';
 import {api} from './api';
 import {Button, Field, Modal, Select} from './components';
 import {toolNames} from './DrawingFavoritesBar';
+import {extractColorOpacity} from './replayDrawingVisuals';
 
 const endpoint = '/backtesting/drawing-templates';
 const tabs = ['Style', 'Text', 'Coordinates', 'Visibility'];
@@ -9,7 +10,13 @@ const bands = [['s','Seconds'], ['1','1–4m'], ['5','5–14m'], ['15','15–59m
   ['240','4h+'], ['D','Daily'], ['W','Weekly'], ['M','Monthly']];
 const fontSizes = [['tiny','10'],['small','12'],['normal','14'],['large','18'],['huge','24'],['auto','Auto']];
 const choices = values => values.map(([value,label])=>({value,label}));
-const colorValue = (value, fallback) => /^#[\da-f]{6}$/i.test(value || '') ? value : fallback;
+const colorValue = (value, fallback) => {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (/^#[\da-f]{6}$/i.test(trimmed)) return trimmed;
+  if (/^#[\da-f]{8}$/i.test(trimmed)) return trimmed.slice(0, 7);
+  return fallback;
+};
 
 function utcInput(time) {
   return new Date(time).toISOString().replace('Z','');
@@ -19,7 +26,11 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
   const [editor, setEditor] = useState(() => {
     const drawing = chart.drawings.all().find(item=>item.id===id);
     if (!drawing) return null;
-    return {...drawing, style:{...drawing.style}, text:{...drawing.text},
+    const initialStyle = {...drawing.style};
+    if (drawing.type === 'box' && initialStyle.fillOpacity == null) {
+      initialStyle.fillOpacity = extractColorOpacity(initialStyle.fillColor, 0.2);
+    }
+    return {...drawing, style:initialStyle, text:{...drawing.text},
       points:drawing.anchors.map(({time,price})=>({time:utcInput(time),price:String(price)}))};
   });
   const [tab, setTab] = useState(initialTab);
@@ -104,15 +115,23 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
       </div>
       <div className="bt-drawing-editor" id={tabId+'panel'} role="tabpanel" aria-labelledby={tabId+tabs.indexOf(tab)}>
         {tab==='Style'&&<>
+          {editor.type==='box'&&<label><input type="checkbox" checked={editor.style.borderVisible!==false} onChange={e=>style({borderVisible:e.target.checked})}/> Show border</label>}
           <div className="bt-drawing-fields">
-            <Field label="Line color"><input type="color" value={colorValue(editor.style.lineColor,'#3c5554')} onChange={e=>style({lineColor:e.target.value})}/></Field>
-            <Field label="Line width"><input type="number" min="1" max="10" value={editor.style.lineWidth??1} onChange={e=>style({lineWidth:e.target.valueAsNumber || 1})}/></Field>
-            <Select label="Line style" values={choices([['solid','Solid'],['dashed','Dashed'],['dotted','Dotted']])} value={editor.style.lineStyle||'solid'} onChange={e=>style({lineStyle:e.target.value})}/>
+            <Field label="Line color"><input type="color" disabled={editor.type==='box'&&editor.style.borderVisible===false} value={colorValue(editor.style.lineColor,'#3c5554')} onChange={e=>style({lineColor:e.target.value})}/></Field>
+            <Field label="Line width"><input type="number" min="1" max="10" disabled={editor.type==='box'&&editor.style.borderVisible===false} value={editor.style.lineWidth??1} onChange={e=>style({lineWidth:e.target.valueAsNumber || 1})}/></Field>
+            <Select label="Line style" disabled={editor.type==='box'&&editor.style.borderVisible===false} values={choices([['solid','Solid'],['dashed','Dashed'],['dotted','Dotted']])} value={editor.style.lineStyle||'solid'} onChange={e=>style({lineStyle:e.target.value})}/>
           </div>
-          {editor.type==='box'&&<div className="bt-drawing-fields">
-            <Field label="Fill color"><input type="color" value={colorValue(editor.style.fillColor,'#3c5554')} onChange={e=>style({fillColor:e.target.value})}/></Field>
-            <Field label="Fill opacity"><input type="range" min="0" max="1" step=".05" value={editor.style.fillOpacity??.2} onChange={e=>style({fillOpacity:e.target.valueAsNumber})}/></Field>
-          </div>}
+          {editor.type==='box'&&<>
+            <div className="bt-drawing-fields">
+              <Field label="Fill color"><input type="color" value={colorValue(editor.style.fillColor,'#38bdf8')} onChange={e=>style({fillColor:e.target.value})}/></Field>
+              <Field label="Fill opacity"><input type="range" min="0" max="1" step=".05" value={editor.style.fillOpacity??.2} onChange={e=>style({fillOpacity:e.target.valueAsNumber})}/></Field>
+            </div>
+            <label><input type="checkbox" checked={Boolean(editor.style.midline)} onChange={e=>style({midline:e.target.checked,midlineStyle:editor.style.midlineStyle||'dashed'})}/> 50% midline</label>
+            {editor.style.midline&&<div className="bt-drawing-fields">
+              <Field label="Midline color"><input type="color" value={colorValue(editor.style.midlineColor||editor.style.lineColor,'#475569')} onChange={e=>style({midlineColor:e.target.value})}/></Field>
+              <Select label="Midline style" values={choices([['dashed','Dashed'],['dotted','Dotted'],['solid','Solid']])} value={editor.style.midlineStyle||'dashed'} onChange={e=>style({midlineStyle:e.target.value})}/>
+            </div>}
+          </>}
           <label><input type="checkbox" checked={!!editor.locked} onChange={e=>edit({locked:e.target.checked})}/> Lock drawing</label>
         </>}
         {tab==='Text'&&<>

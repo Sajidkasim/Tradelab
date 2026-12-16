@@ -82,12 +82,15 @@ export function installDrawingGeometry(chart) {
         : (y1 + y2 - lines.length * height) / 2
       : y1 + (y2 - y1) * ratio + (text.side === 'above' ? -lines.length * height - 3
         : text.side === 'below' ? 3 : -lines.length * height / 2);
+    const dpr = native.coords?.dpr || (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    const sx = Math.round(x * dpr) / dpr;
+    const sy = Math.round(y * dpr) / dpr;
     ctx.save();
     ctx.textAlign = align;
     ctx.textBaseline = 'top';
     ctx.font = `${text.bold ? 'bold ' : ''}${text.italic ? 'italic ' : ''}${size}px ${theme.fontFamily}`;
     ctx.fillStyle = text.color || theme.textColor;
-    lines.forEach((line, index) => ctx.fillText(line, x, y + index * height));
+    lines.forEach((line, index) => ctx.fillText(line, sx, Math.round((sy + index * height) * dpr) / dpr));
     ctx.restore();
   };
   const trace = phase => {

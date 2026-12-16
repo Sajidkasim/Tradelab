@@ -24,17 +24,20 @@ import {replayInterval} from './replayResolution';
 import {SECOND_TIMEFRAMES, isSecondTimeframe, timeframeLabel, savedTimeframes, validTimeframe} from './backtestingBars';
 import './backtesting.css';
 import {installDrawingGeometry} from './replayDrawingGeometry';
+import {installCrispDrawingVisuals} from './replayDrawingVisuals';
 import DrawingActions from './DrawingActions';
 import DrawingContextMenu from './DrawingContextMenu';
 import {installReplayDrawingInteractions} from './replayDrawingInteractions';
 
+const CHART_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Trebuchet MS", Roboto, Inter, sans-serif';
+const LEGACY_CHART_FONT = 'Inter, system-ui, sans-serif';
 const chartTheme = mode => ({
-  background: mode === 'dark' ? '#0d1117' : '#fcfcfb',
-  textColor: mode === 'dark' ? '#9aa6b2' : '#525953',
-  gridColor: mode === 'dark' ? 'rgba(255,255,255,0.035)' : '#f0f2ef',
-  borderColor: mode === 'dark' ? '#1e2630' : '#e1e4de',
+  background: mode === 'dark' ? '#0f131a' : '#ffffff',
+  textColor: mode === 'dark' ? '#c8d1dc' : '#131722',
+  gridColor: mode === 'dark' ? 'rgba(255,255,255,0.04)' : '#f0f3fa',
+  borderColor: mode === 'dark' ? '#252a36' : '#e0e3eb',
   upColor: '#26a69a', downColor: '#ef5350',
-  fontFamily: 'Inter, system-ui, sans-serif',
+  fontFamily: CHART_FONT,
 });
 const drawingTools = ['trendline', 'hline', 'hray', 'box', 'fibretracement', 'text', 'position'];
 const popular = ['sma', 'ema', 'vwap', 'rsi', 'macd', 'bb', 'atr'];
@@ -203,7 +206,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       });
       if (!alive) return;
       const config = chart.renderer.getConfig();
-      if (config) chart.renderer.applyConfig({...config, timeScale: {...config.timeScale, timezone: clockZone}});
+      if (config) chart.renderer.applyConfig({...config, layout: {...config.layout, fontFamily: CHART_FONT, fontSize: 12}, timeScale: {...config.timeScale, timezone: clockZone}});
       chart.renderer.setSettingsSections([{title:'Replay',placement:'symbol',rows:[
         {kind:'toggle',label:'Timeframe watermark',get:()=>watermarkValue.current,set:value=>{watermarkValue.current=value;setWatermark(value);dirtyLayout()}},
         {kind:'color',label:'Watermark colour & opacity',
@@ -223,7 +226,18 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         {kind:'toggle',label:'5-minute watermark',get:()=>minuteWatermarkRef.current['5']!==false,set:value=>{minuteWatermarkRef.current={...minuteWatermarkRef.current,'5':value};setMinuteWatermarks(minuteWatermarkRef.current);dirtyLayout()}},
         {kind:'toggle',label:'Contract roll markers',get:()=>rollMarkersRef.current,set:value=>{rollMarkersRef.current=value;setRollMarkers(value);dirtyLayout()}},
       ]}]);
-      if(layout.config)chart.renderer.applyConfig({...layout.config,timeScale:{...layout.config.timeScale,timezone:clockZone}});
+      if(layout.config){
+        const savedLayout=layout.config.layout||{};
+        chart.renderer.applyConfig({
+          ...layout.config,
+          layout:{
+            ...savedLayout,
+            fontFamily:savedLayout.fontFamily&&savedLayout.fontFamily!==LEGACY_CHART_FONT?savedLayout.fontFamily:CHART_FONT,
+            fontSize:!savedLayout.fontSize||savedLayout.fontSize===11?12:savedLayout.fontSize,
+          },
+          timeScale:{...layout.config.timeScale,timezone:clockZone},
+        });
+      }
       const native=chart.renderer.renderer;
       if(typeof native?.factoryResetDocument==='function'){
         const baseReset=native.factoryResetDocument.bind(native);
@@ -263,7 +277,8 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       drawingGeometry.current=installDrawingGeometry(chart);
       const removeDrawingPerformance=installDrawingPerformance(chart);
       const removeCrispCandles=installCrispCandleRendering(chart);
-      unsubscribers.push(drawingGeometry.current,()=>{removeCrispCandles();removeDrawingPerformance();removeDrawingInteractions()});
+      const removeCrispDrawings=installCrispDrawingVisuals(chart);
+      unsubscribers.push(drawingGeometry.current,()=>{removeCrispDrawings();removeCrispCandles();removeDrawingPerformance();removeDrawingInteractions()});
       for(const event of ['drawing:favorites','drawing:templates','drawing:defaults','drawing:created','drawing:edited','drawing:removed','drawing:selected','indicator:added','indicator:removed','indicator:inputs','indicator:visibility','indicator:moved','pane:changed','priceStyle:change','viewport:changed'])unsubscribers.push(chart.on(event,dirtyLayout));
       // Includes settings edits, undo/redo and wheel/price-scale gestures. A layout
       // snapshot is never constructed while a pointer is held down.
