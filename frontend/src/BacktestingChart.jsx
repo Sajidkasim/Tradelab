@@ -9,6 +9,8 @@ import DrawingFavoritesBar,{toolNames} from './DrawingFavoritesBar';
 import Feedback from './Feedback';
 import {indicatorVisible,intervalChoices,intervalOrder,visibilityController} from './replayPreferences';
 import SessionRanges,{SessionRangeSettings} from './SessionRanges';
+import ContractRollMarkers from './ContractRollMarkers';
+import {activeContractAt} from './replayContractRolls';
 import {sessionOptions} from './replaySessionRanges';
 import {recordTiming} from './replayTiming';
 import {drawingSignature,installDrawingPerformance,latestLayoutWriter} from './replayDrawingPerformance';
@@ -39,7 +41,7 @@ const validWatermarkColor = value => typeof value === 'string' && /^#(?:[\da-f]{
 const priceDecimalsFor = sym => sym === 'XAUUSD' ? 3 : ['EURUSD','GBPUSD'].includes(sym) ? 5 : 2;
 const pad2 = n => String(n).padStart(2, '0');
 
-export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, session, projection, cursor, jumpVersion=0, onCursor, shortcutOverride=null, onShortcutsChange, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
+export default function BacktestingChart({tradingPane,comparisonMarket,closeTicket,rollover,contractEnd,dataEnd,onOpenClose,newsOpen,newsToggle,onToggleNews,zenMode=false,onToggleZen,reportReady,drawingTool,selectDrawingTool,magnetMode,selectMagnetMode,theme, onThemeToggle, sample, contractRolls={}, session, projection, cursor, jumpVersion=0, onCursor, shortcutOverride=null, onShortcutsChange, onContinue, onAction, onSessionBack, onSave, saving, saveError, sessionBusy,layout={},secondary=false,twoCharts=false,paneCount=1,onLayoutCount,journal={},registerLayoutSave,paneId,paneState,onPaneChange,selected,onSelect,toolbarHost,controlsHost,chartGroup,onToggleCrosshair,onToggleIntervals,owner=false,registerChart,onCrosshair,saveOtherLayout=()=>Promise.resolve()}) {
   const drawingGeometry=useRef(null);
   const [drawingEditor,setDrawingEditor]=useState(null);
   const [drawingMenu,setDrawingMenu]=useState(null);
@@ -128,6 +130,8 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const watermarkColorRef=useRef(watermarkColor);
   const [minuteWatermarks,setMinuteWatermarks]=useState(()=>layout.minuteWatermarks||{'1':true,'5':true});
   const minuteWatermarkRef=useRef(minuteWatermarks);minuteWatermarkRef.current=minuteWatermarks;
+  const [rollMarkers,setRollMarkers]=useState(()=>layout.rollMarkers!==false);
+  const rollMarkersRef=useRef(rollMarkers);rollMarkersRef.current=rollMarkers;
   const [orderQty,setOrderQty]=useState(1);
   const selection = useRef({symbol, timeframe, theme, replayTime});
   selection.current = {symbol, timeframe, theme, replayTime};
@@ -216,6 +220,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         },
         {kind:'toggle',label:'1-minute watermark',get:()=>minuteWatermarkRef.current['1']!==false,set:value=>{minuteWatermarkRef.current={...minuteWatermarkRef.current,'1':value};setMinuteWatermarks(minuteWatermarkRef.current);dirtyLayout()}},
         {kind:'toggle',label:'5-minute watermark',get:()=>minuteWatermarkRef.current['5']!==false,set:value=>{minuteWatermarkRef.current={...minuteWatermarkRef.current,'5':value};setMinuteWatermarks(minuteWatermarkRef.current);dirtyLayout()}},
+        {kind:'toggle',label:'Contract roll markers',get:()=>rollMarkersRef.current,set:value=>{rollMarkersRef.current=value;setRollMarkers(value);dirtyLayout()}},
       ]}]);
       if(layout.config)chart.renderer.applyConfig({...layout.config,timeScale:{...layout.config.timeScale,timezone:clockZone}});
       const native=chart.renderer.renderer;
@@ -226,6 +231,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
           watermarkValue.current=true;setWatermark(true);
           watermarkColorRef.current=null;setWatermarkColor(null);
           minuteWatermarkRef.current={'1':true,'5':true};setMinuteWatermarks(minuteWatermarkRef.current);
+          rollMarkersRef.current=true;setRollMarkers(true);
           setClockZone('America/New_York');
           dirtyLayout();
           return {...doc,timeScale:{...doc.timeScale,timezone:'America/New_York'}};
@@ -441,7 +447,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     layoutDirty.current=false;const started=performance.now();
     drawings.current[chart.market.symbol]=chart.drawings.toJSON();
     const native=chart.renderer.renderer;
-    const value={chartGroup:groupRef.current,chartContextVersion:sample.chart_context_version||0,split:twoCharts,symbol,timeframe,...(session.auto_resolution?{timeframePreference:patch.timeframe??paneState.timeframe}:{}),qqqHours,clockZone,watermark,watermarkColor:watermarkColorRef.current,minuteWatermarks,...(session.auto_resolution?preferences:{[shortcutKey]:shortcuts}),sessionRanges:sessionRangeOptions,clockDisplayVersion:2,drawings:drawings.current,favoriteBarPosition:favoriteBarPosition.current,drawingFavorites:layout.drawingFavorites||[],drawingToolFavorites:chart.drawings.favorites(),drawingTemplates:chart.drawings.toolTemplates(),drawingDefaults:chart.drawings.toolDefaults(),config:chart.renderer.getConfig(),viewport:native?.coords?.getViewport?.(),priceScale:native?.scene?.panes?.get('price')?.manualScale,studies:chart.indicators().filter(h=>h.nativeType&&h.nativeType!=='volume').map(h=>({type:h.nativeType,inputs:h.inputValues(),visible:visibility.current.rules.get(h.id)?.visible??h.visible,maximum:visibility.current.rules.get(h.id)?.maximum||''})),...patch};
+    const value={chartGroup:groupRef.current,chartContextVersion:sample.chart_context_version||0,split:twoCharts,symbol,timeframe,...(session.auto_resolution?{timeframePreference:patch.timeframe??paneState.timeframe}:{}),qqqHours,clockZone,watermark,watermarkColor:watermarkColorRef.current,minuteWatermarks,rollMarkers,...(session.auto_resolution?preferences:{[shortcutKey]:shortcuts}),sessionRanges:sessionRangeOptions,clockDisplayVersion:2,drawings:drawings.current,favoriteBarPosition:favoriteBarPosition.current,drawingFavorites:layout.drawingFavorites||[],drawingToolFavorites:chart.drawings.favorites(),drawingTemplates:chart.drawings.toolTemplates(),drawingDefaults:chart.drawings.toolDefaults(),config:chart.renderer.getConfig(),viewport:native?.coords?.getViewport?.(),priceScale:native?.scene?.panes?.get('price')?.manualScale,studies:chart.indicators().filter(h=>h.nativeType&&h.nativeType!=='volume').map(h=>({type:h.nativeType,inputs:h.inputValues(),visible:visibility.current.rules.get(h.id)?.visible??h.visible,maximum:visibility.current.rules.get(h.id)?.maximum||''})),...patch};
     const encoded=JSON.stringify(value);recordTiming('drawings:layout-snapshot',started);if(encoded===lastLayout.current)return layoutQueue.current;
     lastLayout.current=encoded;
     onPaneChange(paneId,{visibleRange:chart.getVisibleRange?.(),drawings:value.drawings,priceScale:value.priceScale,viewport:value.viewport});
@@ -552,6 +558,8 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const priceDecimals = priceDecimalsFor(symbol);
   const barUp = latestBar ? latestBar.close >= latestBar.open : true;
   const barDelta = latestBar ? latestBar.close - latestBar.open : 0;
+  const symbolRolls = contractRolls[symbol] || [];
+  const activeContract = activeContractAt(market?.contract, symbolRolls, market?.bars, replayTime);
 
   return <div className={`backtesting-workspace bt-chart-pane ${selected?'is-selected':''}`} data-pane-id={paneId} onPointerDownCapture={e=>{if(e.currentTarget.contains(e.target))onSelect()}}>
     {selected&&toolbarHost&&createPortal(<header className="bt-toolbar" aria-label="Chart controls">
@@ -615,6 +623,11 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         ) : (
           <span className="bt-ohlc-sym">{symbol} · {timeframeName}</span>
         )}
+        {activeContract && activeContract !== symbol && (
+          <span className="bt-contract-tag" title={`Active futures contract ${activeContract} (unadjusted historical prices)`}>
+            {activeContract}
+          </span>
+        )}
         {latestBar && (
           <div className={`bt-ohlc-vals ${barUp?'is-up':'is-down'}`} aria-hidden="true">
             <span><i>O</i>{latestBar.open.toFixed(priceDecimals)}</span>
@@ -634,6 +647,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         initialTab={drawingEditor.tab} initialTemplate={drawingEditor.template} onClose={()=>setDrawingEditor(null)}/>}
       {ready&&!secondary&&<DrawingFavoritesBar chart={chartRef.current} position={favoriteBarPosition.current} onPosition={value=>{favoriteBarPosition.current=value;dirtyLayout()}}/>}
       {ready&&symbol!=='QQQ'&&<SessionRanges timeframe={timeframe} id={paneId} chart={chartRef.current} sample={sample} symbol={symbol} session={session} cursor={cursor} clock={replayTime} options={sessionRangeOptions}/>}
+      {ready&&symbolRolls.length>0&&<ContractRollMarkers chart={chartRef.current} id={paneId} sessionId={session.id} bars={bars} rolls={symbolRolls} replayTime={replayTime} timeframe={timeframe} revision={marketVersion} busy={busy} enabled={rollMarkers}/>}
       {watermark&&minuteWatermarks[timeframe]!==false&&<div className="bt-timeframe-watermark" aria-label="Timeframe watermark"
         style={watermarkColor?{color:watermarkColor,opacity:1}:undefined}>{timeframeName}</div>}
       {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} manageAtRoll={(contractEnd||dataEnd)&&!sessionBusy} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}

@@ -157,3 +157,36 @@ test('same-symbol chart layouts keep seconds available, independent intervals an
   await expect(pane('tertiary').getByRole('status', {name: 'Chart status'})).toHaveText('Chart ready');
   await expect(pane('secondary').locator('.bt-pane-tag')).toContainText('NQ · 15s');
 });
+
+test('futures sessions show the active contract badge and toggleable rollover marker', async ({page}, testInfo) => {
+  test.skip(!existsSync(new URL('../../data/private/replay-index.db', import.meta.url)),
+    'Requires the private minute replay index.');
+  await page.goto('http://127.0.0.1:8119/backtesting');
+  await page.getByRole('button', {name: 'New session', exact: true}).click();
+  const setup = page.getByRole('dialog', {name: 'New backtesting session'});
+  await setup.getByRole('combobox', {name: 'Trading market'}).click();
+  await setup.getByRole('option', {name: 'NQ · Nasdaq E-mini'}).click();
+  await setup.getByLabel('UTC date or month').fill('2025-12-16');
+  await setup.getByLabel('Start time (UTC)').fill('00:23');
+  await setup.getByRole('button', {name: 'Open session', exact: true}).click();
+
+  await expect(page.getByRole('status', {name: 'Chart status'})).toHaveText('Chart ready', {timeout: 15000});
+  await expect(page.locator('.bt-contract-tag')).toHaveText('NQH6');
+  await page.getByRole('group', {name: 'Chart timeframe'}).getByRole('button', {name: '1h', exact: true}).click();
+  await expect(page.locator('.bt-ohlc-sym')).toHaveText('NQ · 1h');
+  await expect(page.getByRole('status', {name: 'Chart status'})).toHaveText('Chart ready', {timeout: 15000});
+
+  const markers = page.getByLabel('Contract rollover markers', {exact: true});
+  await expect(markers).toBeVisible();
+  await expect(markers).toContainText('Roll NQZ5 → NQH6 (+249)');
+  await page.waitForTimeout(200);
+  await expect(markers).toBeVisible();
+  await page.screenshot({path: testInfo.outputPath('dec-2025-rollover-marker.png')});
+
+  await page.getByRole('button', {name: 'Chart settings', exact: true}).click();
+  const settings = page.getByRole('dialog', {name: 'Chart settings', exact: true});
+  await settings.getByText('Symbol', {exact: true}).click();
+  await settings.getByText('Contract roll markers', {exact: true}).locator('..').getByRole('switch').click();
+  await expect(markers).toHaveCount(0);
+  await page.keyboard.press('Escape');
+});

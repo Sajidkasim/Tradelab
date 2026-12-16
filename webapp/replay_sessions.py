@@ -58,7 +58,7 @@ class BulkDeleteInput(BaseModel):
     confirmation:str=Field(max_length=80)
 
 DEFAULTS='primus_replay_chart_defaults'
-DEFAULT_FIELDS={'config','studies','timeframe','clockZone','clockDisplayVersion','watermark','watermarkColor','minuteWatermarks','shortcuts','secondShortcuts','sessionRanges','drawingTemplates','drawingDefaults','drawingFavorites','drawingToolFavorites','favoriteBarPosition'}
+DEFAULT_FIELDS={'config','studies','timeframe','clockZone','clockDisplayVersion','watermark','watermarkColor','minuteWatermarks','rollMarkers','shortcuts','secondShortcuts','sessionRanges','drawingTemplates','drawingDefaults','drawingFavorites','drawingToolFavorites','favoriteBarPosition'}
 def chart_defaults(db):return db.get_setting(DEFAULTS,{})
 
 class OrderInput(BaseModel):
@@ -584,7 +584,11 @@ def mount(app,config,workspace):
         safe['tick_size']=INSTRUMENTS[record['instrument']].tick_size
         safe['multiplier']=INSTRUMENTS[record['instrument']].multiplier
         wire_plan={**plan,'frames':plan['frames'].wire() if COMPACT_WIRE.get() else list(plan['frames'])} if include_projection else None
-        return {'session':safe,'projection':wire_plan,**({'sample':data} if data else {})}
+        rolls={}
+        if data:
+            from .replay_rolls import session_rolls
+            rolls=session_rolls(data,index,config.local)
+        return {'session':safe,'projection':wire_plan,**({'sample':data,'contract_rolls':rolls} if data else {})}
     def valid_cursor(record,cursor):
         if cursor<record['cursor'] or cursor>record['last_cursor']:raise HTTPException(409,'Replay only moves forward. Create a new session to restart a date.')
     @app.get('/api/backtesting/sessions')
