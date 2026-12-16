@@ -1,5 +1,5 @@
 import {test,expect,vi} from 'vitest';
-import {installFreeReplayNavigation,holdReplayViewport,replayProjector,captureReplayView,restoreReplayView,scrollReplayToLatest} from './replayViewport';
+import {installFreeReplayNavigation,holdReplayViewport,replayProjector,captureReplayView,restoreReplayView,resetReplayView,scrollReplayToLatest} from './replayViewport';
 function setup({width=1200,scale=1,min=2,max=40}={}){
  const listeners=new Map(),host={addEventListener:vi.fn((name,cb)=>listeners.set(name,cb)),removeEventListener:vi.fn(),getBoundingClientRect:()=>({left:0}),clientHeight:600};
  const price={manualScale:{min:100,max:120}},viewport={barSpacing:8,rightOffset:-200};
@@ -99,4 +99,38 @@ test('scrollReplayToLatest lands at default rightOffset and clears manual vertic
  expect(h.viewport).toEqual({barSpacing:8,rightOffset:6});
  expect(h.price.manualScale).toBeNull();
  h.release();
+});
+test('resetReplayView clears manual vertical scales and frames the latest candle near the center at crisp spacing',()=>{
+ const h=setup({width:1200,scale:1});
+ const indicatorScale={manualScale:{min:0,max:100}};
+ const animator={stop:vi.fn()};
+ h.native.animator=animator;
+ h.native.panVelocity=5;
+ h.native.scene={panes:new Map([['price',h.price]]),indicatorScales:new Map([['rsi',indicatorScale]])};
+ h.viewport.barSpacing=2.5;
+ h.viewport.rightOffset=-400;
+
+ resetReplayView(h.chart);
+
+ expect(animator.stop).toHaveBeenCalledTimes(1);
+ expect(h.native.panVelocity).toBe(0);
+ expect(h.price.manualScale).toBeNull();
+ expect(indicatorScale.manualScale).toBeNull();
+ // width=1200 -> targetPxPerBar=12 -> 100 visible slots -> rightOffset=45 (latest candle at ~55% across chart)
+ expect(h.viewport.barSpacing).toBe(12);
+ expect(h.viewport.rightOffset).toBe(45);
+ h.release();
+});
+test('installFreeReplayNavigation routes native resetView through custom callback and restores original on release',()=>{
+ const listeners=new Map(),host={addEventListener:vi.fn((name,cb)=>listeners.set(name,cb)),removeEventListener:vi.fn(),getBoundingClientRect:()=>({left:0}),clientHeight:600};
+ const origReset=vi.fn();
+ const native={coords:{width:1000,spacingScale:1,getViewport:()=>({barSpacing:8,rightOffset:0}),pxPerBar:()=>8,xToLogical:x=>x/8},
+  clampViewport:(s,o)=>({barSpacing:s,rightOffset:o}),beginPricePan:vi.fn(),resetView:origReset,applyViewport:vi.fn()};
+ const customReset=vi.fn();
+ const release=installFreeReplayNavigation({renderer:{renderer:native}},host,()=>{},customReset);
+ native.resetView();
+ expect(customReset).toHaveBeenCalledTimes(1);
+ expect(origReset).not.toHaveBeenCalled();
+ release();
+ expect(native.resetView).toBe(origReset);
 });

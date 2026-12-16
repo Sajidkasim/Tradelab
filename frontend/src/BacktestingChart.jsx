@@ -4,7 +4,7 @@ import {api} from './api';
 import {createPortal} from 'react-dom';
 import ReplayTrading from './ReplayTrading';
 import ReplayCanvasTools from './ReplayCanvasTools';
-import {captureReplayView,restoreReplayView,installFreeReplayNavigation,replaceReplayHistory,scrollReplayToLatest} from './replayViewport';
+import {captureReplayView,restoreReplayView,installFreeReplayNavigation,replaceReplayHistory,resetReplayView,scrollReplayToLatest} from './replayViewport';
 import DrawingFavoritesBar,{toolNames} from './DrawingFavoritesBar';
 import Feedback from './Feedback';
 import {indicatorVisible,intervalChoices,intervalOrder,visibilityController} from './replayPreferences';
@@ -84,6 +84,8 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const [marketVersion,setMarketVersion]=useState(0);
   const failedMarket=useRef(null);
   const jumpToLatest=useRef(false);
+  const resetViewPending=useRef(false);
+  const resetChartViewRef=useRef(()=>{});
   const lastJumpVersion=useRef(jumpVersion);
   if(jumpVersion!==lastJumpVersion.current){lastJumpVersion.current=jumpVersion;jumpToLatest.current=true}
   const shortcutKey=session.one_second?'secondShortcuts':'shortcuts';
@@ -271,7 +273,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       visibility.current.apply(chart,current.timeframe);
       setPriceScale(chart.renderer.getConfig().priceScale);
       // Clamp saved zoom before the first projection, while retaining horizontal pan.
-      unsubscribers.push(installFreeReplayNavigation(chart,host.current,()=>{edgeNavigation.current++;clearTimeout(edgeTimer.current);edgeTimer.current=setTimeout(()=>loadEdge(chart),150)}));
+      unsubscribers.push(installFreeReplayNavigation(chart,host.current,()=>{edgeNavigation.current++;clearTimeout(edgeTimer.current);edgeTimer.current=setTimeout(()=>loadEdge(chart),150)},()=>resetChartViewRef.current()));
       if(layout.viewport&&native?.applyViewport)native.applyViewport(layout.viewport);
       if(layout.priceScale&&native?.scene?.panes?.get('price'))native.scene.panes.get('price').manualScale=layout.priceScale;
       drawingGeometry.current=installDrawingGeometry(chart);
@@ -326,8 +328,9 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       return;
     }
     const activeSlot=historyFeed.current.slot(symbol,timeframe);
-    if(chart.market.symbol===`practice:${market.contract}`&&chart.market.timeframe===timeframe&&(!activeSlot||(jumpToLatest.current&&!activeSlot.atTail))){
+    if(chart.market.symbol===`practice:${market.contract}`&&chart.market.timeframe===timeframe&&(!activeSlot||((jumpToLatest.current||resetViewPending.current)&&!activeSlot.atTail))){
       const wantJump=jumpToLatest.current;
+      const wantReset=resetViewPending.current;
       const key=`practice:${market.contract}|${timeframe}`;
       if(failedMarket.current===key)return;
       if(activeSlot&&!activeSlot.atTail)historyFeed.current.resetSlot(symbol,timeframe);
@@ -337,8 +340,10 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       marketSettled.current=historyFeed.current.initial(symbol,timeframe).then(series=>{
         if(chartRef.current!==chart||selection.current.symbol!==symbol||selection.current.timeframe!==timeframe)return;
         replaceReplayHistory(chart,series);
-        if(follow||wantJump||!activeSlot)scrollReplayToLatest(chart,{resetPriceScale:wantJump});
+        if(wantReset)resetReplayView(chart);
+        else if(follow||wantJump||!activeSlot)scrollReplayToLatest(chart,{resetPriceScale:wantJump});
         jumpToLatest.current=false;
+        resetViewPending.current=false;
         lastRendered.current=series;
       }).catch(error=>{
         if(error.name!=='AbortError'&&chartRef.current===chart){failedMarket.current=key;setError(error.message)}
@@ -349,7 +354,11 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       return;
     }
     if (chart.market.symbol === `practice:${market.contract}` && chart.market.timeframe === timeframe && lastRendered.current===bars) {
-      if (jumpToLatest.current) {
+      if (resetViewPending.current) {
+        resetReplayView(chart);
+        resetViewPending.current = false;
+        jumpToLatest.current = false;
+      } else if (jumpToLatest.current) {
         scrollReplayToLatest(chart, {resetPriceScale: true});
         jumpToLatest.current = false;
       }
@@ -571,6 +580,19 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const matches = catalog.filter(item => (item.type !== "volume" || search.trim()) && `${item.title} ${item.type}`.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a,b) => (popular.includes(a.type) ? 0 : 1) - (popular.includes(b.type) ? 0 : 1) || a.title.localeCompare(b.title));
 
+  function resetChartView(){
+    const chart=chartRef.current;if(!chart)return;
+    const selectedPane=selection.current;
+    const activeSlot=historyFeed.current.slot(selectedPane.symbol,selectedPane.timeframe);
+    if(activeSlot&&!activeSlot.atTail){
+      resetViewPending.current=true;
+      setMarketVersion(value=>value+1);
+      return;
+    }
+    resetReplayView(chart);
+  }
+  resetChartViewRef.current=resetChartView;
+
   const latestBar = bars.length ? bars[bars.length - 1] : null;
   const priceDecimals = priceDecimalsFor(symbol);
   const barUp = latestBar ? latestBar.close >= latestBar.open : true;
@@ -622,7 +644,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         <button type="button" ref={newsToggle} aria-label="Economic news" title="Economic news" aria-expanded={newsOpen} aria-controls={newsOpen?'bt-replay-news':undefined} onClick={onToggleNews}><Newspaper size={14}/><span>News</span></button>
         <button type="button" className={`bt-snap-btn${snapState==='saved'||snapState==='downloaded'?' is-done':''}`} aria-label="Snap chart to journal" title="Snap chart to today’s Daily Journal" disabled={!ready||busy||snapState==='saving'} onClick={snapChartToJournal}><Camera size={14}/><span>{snapState==='saving'?'…':snapState==='saved'?'Saved':snapState==='downloaded'?'Saved':'Snap'}</span></button>
         {onToggleZen&&<button type="button" className="bt-icon" aria-label="Zen focus mode" aria-pressed={zenMode} title="Zen Focus Mode (F)" onClick={onToggleZen}><Tv2 size={15}/></button>}
-        <button disabled={!ready || busy} className="bt-icon" aria-label="Fit chart to session" title="Fit session" onClick={() => chartRef.current?.setVisibleRangePreset('ALL')}><Scan size={15}/></button>
+        <button disabled={!ready || busy} className="bt-icon" aria-label="Fit chart to session" title="Reset chart view" onClick={resetChartView}><Scan size={15}/></button>
         <button disabled={!ready || busy} className="bt-icon" aria-label="Chart settings" title="Chart settings" onClick={() => chartRef.current?.renderer.openSettings()}><Settings2 size={15}/></button>
         <button className="bt-icon" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} title="Change theme" onClick={onThemeToggle}>{theme === 'dark' ? <Sun size={15}/> : <Moon size={15}/>}</button>
         <Feedback owner={owner}/>
@@ -667,7 +689,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       {ready&&symbolRolls.length>0&&<ContractRollMarkers chart={chartRef.current} id={paneId} sessionId={session.id} bars={bars} rolls={symbolRolls} replayTime={replayTime} timeframe={timeframe} revision={marketVersion} busy={busy} enabled={rollMarkers}/>}
       {watermark&&minuteWatermarks[timeframe]!==false&&<div className="bt-timeframe-watermark" aria-label="Timeframe watermark"
         style={watermarkColor?{color:watermarkColor,opacity:1}:undefined}>{timeframeName}</div>}
-      {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} manageAtRoll={(contractEnd||dataEnd)&&!sessionBusy} onAction={submitAction} onOpenClose={onOpenClose} pause={()=>setPlaying(false)} onError={setError}/>}
+      {ready&&!busy&&<ReplayCanvasTools chart={chartRef.current} cursor={cursor} version={session.version} host={host} frame={frame} session={session} price={timeline[cursor].close} qty={orderQty} trading={paneId===tradingPane} disabled={sessionBusy||finished} manageAtRoll={(contractEnd||dataEnd)&&!sessionBusy} onAction={submitAction} onOpenClose={onOpenClose} onResetView={resetChartView} pause={()=>setPlaying(false)} onError={setError}/>}
       {error && <div className="bt-error" role="alert"><span>{error}</span>{failedMarket.current&&<button onClick={()=>{failedMarket.current=null;setError('');setMarketVersion(n=>n+1)}}>Retry chart history</button>}<button aria-label="Dismiss chart message" onClick={() => setError('')}><X size={16}/></button></div>}
     </main>
     {!secondary&&controlsHost&&createPortal(<ReplayTrading onOpenClose={onOpenClose} journal={journal} qty={orderQty} setQty={setOrderQty} session={session} frame={frame} projection={projection} cursor={cursor} price={timeline[cursor].close} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} step={step} setStep={setStep} next={next} onContinue={onContinue} bars={timeline} onCursor={at=>onCursor(at,true,true)} onAction={submitAction} onSave={()=>saveLayout().then(saveOtherLayout).then(onSave)} onError={setError} disabled={!ready||busy||sessionBusy} finished={finished} canAdvance={canAdvance} rollover={rollover} contractEnd={contractEnd||dataEnd} saving={saving} saveError={saveError} comparison={comparisonMarket}/>,controlsHost)}

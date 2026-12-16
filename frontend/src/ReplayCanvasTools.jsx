@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ticketLabelOffset} from './replayTicketLayout';
 import {recordTiming} from './replayTiming';
-import {replayProjector,scrollReplayToLatest} from './replayViewport';
+import {replayProjector,resetReplayView,scrollReplayToLatest} from './replayViewport';
 const money=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(v);
-export default function ReplayCanvasTools({chart,host,frame,session,price,qty,trading,disabled,manageAtRoll,onAction,onOpenClose,pause,onError,cursor,version}){
+export default function ReplayCanvasTools({chart,host,frame,session,price,qty,trading,disabled,manageAtRoll,onAction,onOpenClose,onResetView,pause,onError,cursor,version}){
  const [geometry,setGeometry]=useState(null),[menu,setMenu]=useState(null),[drag,setDrag]=useState(null);
  const menuRef=useRef(null),ticket=trading?frame.ticket:null;
  const [pendingLevel,setPendingLevel]=useState(null);
@@ -77,7 +77,7 @@ export default function ReplayCanvasTools({chart,host,frame,session,price,qty,tr
  {menu&&<div className="bt-chart-menu" role="menu" aria-label="Chart options" tabIndex={-1} ref={menuRef} style={{left:menu.x,top:menu.y}}>
  {trading&&<><button role="menuitem" disabled={disabled||Boolean(ticket)} onClick={()=>place('buy')}>↗ Buy {qty} {session.instrument} @ {menu.price.toFixed(decimals)} {menu.price<=price?'limit':'stop'}</button>
  <button role="menuitem" disabled={disabled||Boolean(ticket)} onClick={()=>place('sell')}>↘ Sell {qty} {session.instrument} @ {menu.price.toFixed(decimals)} {menu.price>=price?'limit':'stop'}</button>
- <hr/></>}<button role="menuitem" onClick={()=>{chart.setVisibleRangePreset('ALL');setMenu(null)}}>Reset chart view</button>
+ <hr/></>}<button role="menuitem" onClick={()=>{if(onResetView)onResetView();else resetReplayView(chart);setMenu(null)}}>Reset chart view</button>
  <button role="menuitem" onClick={()=>{scrollReplayToLatest(chart,{resetPriceScale:true});setMenu(null)}}>Move to last candle</button>
  <hr/><button role="menuitem" onClick={()=>{chart.renderer.openSettings();setMenu(null)}}>Chart settings…</button>
  </div>}

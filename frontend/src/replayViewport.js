@@ -59,9 +59,33 @@ export function scrollReplayToLatest(chart,{resetPriceScale=false}={}){
  }
  chart?.panBy?.(10000);
 }
-export function installFreeReplayNavigation(chart,host,onNavigate=()=>{}){
+export function resetReplayView(chart){
+ const native=chart?.renderer?.renderer;
+ const coords=native?.coords;
+ if(!coords||typeof native.applyViewport!=='function'){
+  chart?.setVisibleRangePreset?.('ALL');
+  return;
+ }
+ const width=coords.width;
+ if(!Number.isFinite(width)||width<=0)return;
+ native.animator?.stop?.();
+ if('panVelocity' in native)native.panVelocity=0;
+ for(const pane of native.scene?.panes?.values?.()||[])pane.manualScale=null;
+ for(const scale of native.scene?.indicatorScales?.values?.()||[])scale.manualScale=null;
+ const scale=coords.spacingScale||1;
+ const targetPxPerBar=Math.max(8,Math.min(12,width/100));
+ const desiredSpacing=targetPxPerBar/scale;
+ const clamped=typeof native.clampViewport==='function'?native.clampViewport(desiredSpacing,0):{barSpacing:desiredSpacing,rightOffset:0};
+ const visibleSlots=width/Math.max(1,clamped.barSpacing*scale);
+ const rightOffset=Math.max(6,Math.round(visibleSlots*0.45));
+ native.applyViewport({barSpacing:clamped.barSpacing,rightOffset});
+}
+export function installFreeReplayNavigation(chart,host,onNavigate=()=>{},onResetView=null){
  const n=chart.renderer?.renderer;if(!n?.clampViewport)return ()=>{};
- const clamp=n.clampViewport,begin=n.beginPricePan;
+ const clamp=n.clampViewport,begin=n.beginPricePan,reset=n.resetView;
+ if(typeof reset==='function'){
+  n.resetView=()=>{if(onResetView)onResetView();else resetReplayView(chart)};
+ }
  // Fixed floor + paging headroom: loading/evicting a page must not change zoom.
  // Retain Vela's upper bound, but not its bar-count-dependent lower bound.
  n.clampViewport=(spacing,offset)=>{
@@ -88,5 +112,5 @@ export function installFreeReplayNavigation(chart,host,onNavigate=()=>{}){
  const move=e=>{if(!touches.has(e.pointerId))return;touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size!==2||!pinch)return;onNavigate();e.preventDefault();e.stopImmediatePropagation();const [a,b]=[...touches.values()];zoom(pinch.spacing*Math.pow(Math.hypot(a.x-b.x,a.y-b.y)/Math.max(1,pinch.distance),.65),pinch.logical,pinch.x)};
  const up=e=>{touches.delete(e.pointerId);pinch=null};
  host.addEventListener('wheel',wheel,{capture:true,passive:false});host.addEventListener('pointerdown',down,true);host.addEventListener('pointermove',move,{capture:true,passive:false});host.addEventListener('pointerup',up,true);host.addEventListener('pointercancel',up,true);
- return ()=>{n.clampViewport=clamp;n.beginPricePan=begin;host.removeEventListener('wheel',wheel,true);host.removeEventListener('pointerdown',down,true);host.removeEventListener('pointermove',move,true);host.removeEventListener('pointerup',up,true);host.removeEventListener('pointercancel',up,true)};
+ return ()=>{n.clampViewport=clamp;n.beginPricePan=begin;if(typeof reset==='function')n.resetView=reset;host.removeEventListener('wheel',wheel,true);host.removeEventListener('pointerdown',down,true);host.removeEventListener('pointermove',move,true);host.removeEventListener('pointerup',up,true);host.removeEventListener('pointercancel',up,true)};
 }

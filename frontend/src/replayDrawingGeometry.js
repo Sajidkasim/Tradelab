@@ -1,4 +1,5 @@
 import {replayBucketOpen} from './replayHistoryCalendar';
+import {paintDrawingLabel} from './replayDrawingVisuals';
 
 function hasBarOpen(bars, open) {
   let low = 0, high = bars.length;
@@ -16,7 +17,6 @@ export function containingDrawingBar(bars, time, timeframe) {
 }
 
 const labeledLines = new Set(['trendline', 'hline', 'hray']);
-const fontSizes = {tiny: 10, small: 12, normal: 14, large: 18, huge: 24};
 
 export function installDrawingGeometry(chart) {
   const native = chart.renderer.renderer;
@@ -59,39 +59,8 @@ export function installDrawingGeometry(chart) {
       return paint.call(this, ctx, drawing, projector, theme);
     }
     if (drawing.id === this.targets.mutedLabel) return;
-    const {anchors, text, paneId} = drawing;
-    const bounds = projector.paneRect(paneId);
-    if (!anchors[0] || !bounds) return;
-    let x1 = projector.xOf(anchors[0].time), y1 = projector.yOf(anchors[0].price, paneId);
-    let x2 = anchors[1] ? projector.xOf(anchors[1].time) : projector.width;
-    let y2 = anchors[1] ? projector.yOf(anchors[1].price, paneId) : y1;
-    if (drawing.type === 'hline') {x1 = 0; x2 = projector.width;}
-    if (drawing.type === 'hray') {x2 = projector.width; y2 = y1;}
-    if (![x1, y1, x2, y2].every(Number.isFinite)) return;
-    if (x2 < x1) { [x1, x2] = [x2, x1]; [y1, y2] = [y2, y1]; }
-    const align = text.place === 'start' ? 'left' : text.place === 'end' ? 'right' : text.hAlign || 'center';
-    const ratio = align === 'left' ? 0 : align === 'right' ? 1 : 0.5;
-    const size = fontSizes[text.size] || fontSizes.normal;
-    const lines = text.value.split('\n');
-    const height = size * 1.2;
-    const box = drawing.type === 'box';
-    const x = x1 + (x2 - x1) * ratio + (box ? (0.5 - ratio) * Math.min(10, x2 - x1) : 0);
-    const y = box
-      ? text.vAlign === 'top' ? Math.min(y1, y2) + 4
-        : text.vAlign === 'bottom' ? Math.max(y1, y2) - 4 - lines.length * height
-        : (y1 + y2 - lines.length * height) / 2
-      : y1 + (y2 - y1) * ratio + (text.side === 'above' ? -lines.length * height - 3
-        : text.side === 'below' ? 3 : -lines.length * height / 2);
     const dpr = native.coords?.dpr || (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-    const sx = Math.round(x * dpr) / dpr;
-    const sy = Math.round(y * dpr) / dpr;
-    ctx.save();
-    ctx.textAlign = align;
-    ctx.textBaseline = 'top';
-    ctx.font = `${text.bold ? 'bold ' : ''}${text.italic ? 'italic ' : ''}${size}px ${theme.fontFamily}`;
-    ctx.fillStyle = text.color || theme.textColor;
-    lines.forEach((line, index) => ctx.fillText(line, sx, Math.round((sy + index * height) * dpr) / dpr));
-    ctx.restore();
+    paintDrawingLabel(ctx, drawing, projector, theme, dpr);
   };
   const trace = phase => {
     const timeframe = String(chart.market.timeframe);
