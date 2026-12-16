@@ -46,6 +46,7 @@ class SessionInput(BaseModel):
     one_second:bool=False
     auto_resolution:bool=False
     instrument:Literal['MNQ','NQ','MES','ES','EURUSD','GBPUSD','XAUUSD']='MNQ'
+    pane_count:int|None=Field(default=None,ge=1,le=3,strict=True)
     comparison_charts:list[Literal['NQ','ES','QQQ','EURUSD','GBPUSD','XAUUSD']]=Field(default_factory=list,max_length=2)
     capital:float=Field(default=50000,gt=0,le=1000000000)
     commission:float=Field(default=0.5,ge=0,le=100)
@@ -268,13 +269,24 @@ def mount(app,config,workspace):
         key = _key(record['id'])
         defaults = chart_defaults(db)
         comparisons = record.get('comparison_charts', [])
+        initial_count = record.get('initial_pane_count')
+        primary = defaults
+        secondary_defaults = defaults
+        if initial_count is not None:
+            # Chart count and starting interval belong to this session.
+            # Stored pane layouts take precedence when resuming.
+            primary = {**defaults, 'symbol':record['root'], 'timeframe':'1', 'timeframePreference':'1',
+                       'chartGroup':{'paneCount':initial_count}}
+            secondary_defaults = {**defaults, 'timeframe':'1', 'timeframePreference':'1'}
+        elif record.get('one_second') or record.get('auto_resolution'):
+            primary = {**defaults, 'timeframe':'1', 'timeframePreference':'1'}
         layouts = {
-            'layout': db.get_setting(key + ':layout', defaults),
+            'layout': db.get_setting(key + ':layout', primary),
             'layout_secondary': db.get_setting(key + ':layout:secondary', {
-                **defaults, **({'symbol': comparisons[0]} if comparisons else {}),
+                **secondary_defaults, **({'symbol': comparisons[0]} if comparisons else {}),
             }),
             'layout_tertiary': db.get_setting(key + ':layout:tertiary', {
-                **defaults, **({'symbol': comparisons[1]} if len(comparisons) == 2 else {}),
+                **secondary_defaults, **({'symbol': comparisons[1]} if len(comparisons) == 2 else {}),
             }),
         }
         layouts['drawing_revisions'] = {pane: _drawing_revision(layouts[field]) for pane, field in (
@@ -605,10 +617,12 @@ def mount(app,config,workspace):
         local_only()
         try:
             root=_root(payload.instrument)
+            if payload.pane_count is not None and len(payload.comparison_charts)>=payload.pane_count:
+                raise ValueError('Choose a chart layout with enough panes for the comparison markets.')
             if payload.auto_resolution:
                 from .nq_seconds import replay_available
                 if root!='NQ' or payload.comparison_charts or not replay_available(config,member):
-                    raise ValueError('Automatic resolution requires a single NQ or MNQ chart with seconds access.')
+                    raise ValueError('Automatic resolution requires NQ or MNQ with seconds access. Use the same market in each pane.')
                 day=payload.day.isoformat()
                 payload.one_second=day in second_dates()
                 if not payload.one_second and day not in minute_dates():
@@ -616,7 +630,7 @@ def mount(app,config,workspace):
             if payload.one_second:
                 from .nq_seconds import replay_available
                 if root != 'NQ' or payload.comparison_charts:
-                    raise ValueError('Use a single NQ or MNQ chart for one-second replay.')
+                    raise ValueError('Use the same NQ or MNQ market in every pane for one-second replay.')
                 if not replay_available(config, member):
                     raise HTTPException(404, 'NQ one-second replay is unavailable.')
             elif len(payload.start_time) != 5:
@@ -647,15 +661,13 @@ def mount(app,config,workspace):
                         'comparison_charts':payload.comparison_charts,'extended':bool(data.get('history_version')),'instrument':payload.instrument,'root':root,'capital':round(payload.capital,2),'spec':{'capital':round(payload.capital,2),
                         'instrument':payload.instrument,'commission':payload.commission,'slippage':payload.slippage,'start_cursor':cursor,'close_at_end':False},
                         'one_second':payload.one_second,'cursor':cursor,'last_cursor':len(bars)-1,'version':0,'commands':[],'data_digest':digest,'clock':stamp,'created':now,'updated':now}
+                if payload.pane_count is not None:
+                    record['initial_pane_count']=payload.pane_count
                 if payload.auto_resolution:
                     record.update(auto_resolution=True,bar_offset=0,completed_days=[])
                 plan=projection(record,data);validate_response_size(plan);save(db,record,plan,data)
                 db.set_setting(INDEX,ids+[record['id']]);app.state.workspaces.bump(member['key'])
                 layouts=pane_layouts(db,record)
-                if payload.auto_resolution or payload.one_second:
-                    layouts['layout']={**layouts['layout'],'timeframe':'1S' if payload.one_second else '1'}
-                    if payload.auto_resolution:
-                        layouts['layout']['timeframePreference']='1S'
                 return {**result(record,plan,data),**layouts}
         except ValueError as e:raise HTTPException(422,str(e)) from None
     def remove_records(db,ids):

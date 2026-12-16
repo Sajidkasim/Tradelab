@@ -57,7 +57,7 @@ test('create, replay, scale out of two contracts, place/cancel a limit and resum
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
  await expect(page.locator('.bt-position-strip')).toContainText('LONG 2 NQ');
  await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
- await expect(page.locator('[data-pane-id="secondary"]').getByTitle('Comparison chart', {exact:true})).toBeVisible();
+ await expect(page.locator('[data-pane-id="secondary"]').getByTitle('Same-market chart', {exact:true})).toBeVisible();
  await expect(page.getByLabel('Position on chart',{exact:true})).toHaveCount(1);
  await expect(page.locator('[data-pane-id="secondary"] .bt-ticket-layer')).toHaveCount(0);
  await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
@@ -280,7 +280,7 @@ test('two charts share replay time and retain layouts without a Journal button',
  await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
  await expect(page.locator('.replay-chart')).toHaveCount(2);
  await expect(page.getByRole('status',{name:'Chart status',exact:true}).last()).toHaveText('Chart ready',{timeout:15000});
- await expect(page.getByRole('button',{name:/^ES · 4h/})).toBeVisible();
+ await expect(page.getByRole('button',{name:/^NQ · 4h.*View/})).toBeVisible();
  await page.getByRole('button',{name:'Next candle',exact:true}).click();
  expect(await page.getByLabel('Replay time',{exact:true}).first().getAttribute('datetime')).toBe(await page.getByLabel('Replay time',{exact:true}).last().getAttribute('datetime'));
  await expect(page.getByRole('button',{name:'Backtesting journal',exact:true})).toHaveCount(0);
@@ -641,6 +641,11 @@ test('one toolbar targets the active pane, retains both charts and restores spli
  await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
  const first=page.locator('[data-pane-id="primary"]'),second=page.locator('[data-pane-id="secondary"]');
  await expect(second.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});
+ await second.locator('.bt-pane-tag').click();
+ await page.getByRole('combobox',{name:'Market',exact:true}).click();
+ await page.getByRole('option',{name:'ES',exact:true}).click();
+ await expect(second.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready');
+ await first.locator('.bt-pane-tag').click();
  await expect(page.getByRole('group',{name:'Chart timeframe',exact:true})).toHaveCount(1);
  await expect(first.getByRole('button',{name:'Lines',exact:true})).toBeVisible();
  await expect(second.getByRole('button',{name:'Lines',exact:true})).toHaveCount(0);
@@ -804,6 +809,12 @@ test('Sync intervals follows either pane, persists and returns to independent in
  await page.goto('http://127.0.0.1:8119/backtesting');await newMinuteSession(page);await page.getByRole('button',{name:'Open session',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true})).toHaveText('Chart ready',{timeout:15000});await page.getByRole('button',{name:'Toggle two charts',exact:true}).click();
  await expect(page.getByRole('status',{name:'Chart status',exact:true}).last()).toHaveText('Chart ready',{timeout:15000});
+ const secondary=page.locator('[data-pane-id="secondary"]');
+ await secondary.locator('.bt-pane-tag').click();
+ await page.getByRole('combobox',{name:'Market',exact:true}).click();
+ await page.getByRole('option',{name:'ES',exact:true}).click();
+ await expect(secondary.getByRole('status',{name:'Chart status'})).toHaveText('Chart ready');
+ await page.locator('[data-pane-id="primary"] .bt-pane-tag').click();
  const sync=page.getByRole('button',{name:'Sync intervals',exact:true}),bar=page.getByRole('group',{name:'Chart timeframe',exact:true});
  await expect(sync).toHaveAttribute('aria-pressed','false');await sync.click();await bar.getByRole('button',{name:'1h',exact:true}).click();await expect(page.getByRole('button',{name:/^ES · 1h/})).toBeVisible();await expect(page.getByRole('button',{name:/^NQ · 1h/})).toBeVisible();
  await page.getByRole('button',{name:/^ES · 1h/}).click();await bar.getByRole('button',{name:'15m',exact:true}).click();await expect(page.getByRole('button',{name:/^NQ · 15m/})).toBeVisible();await page.getByRole('button',{name:'Save session',exact:true}).click();
@@ -933,6 +944,7 @@ test('opens three preselected charts in a large-left layout and restores them', 
   await setup.getByLabel('Session name').fill('Three chart layout');
   await selectTradingDate(setup, '2010-06-07');
   await setup.getByRole('button', {name: 'Three charts', exact: true}).click();
+  await setup.getByRole('checkbox', {name: 'Compare different markets'}).check();
   await setup.getByRole('button', {name: 'Open session', exact: true}).click();
 
   const primary = page.locator('[data-pane-id="primary"]');

@@ -535,7 +535,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </div>
 
       <div className="bt-tb-group bt-tb-timeframes">
-        {session.auto_resolution&&<small role="status" title="Execution data for this UTC date">{session.instrument==='MNQ'?'MNQ · NQ prices':'NQ'} · {session.one_second?'1s':'1m'}</small>}
+        {session.auto_resolution&&<small role="status" title="Execution data for this UTC date">{session.instrument==='MNQ'?'MNQ · NQ prices':'NQ'} · {session.one_second?'1s':'1m'} data</small>}
         {Object.keys(sample.markets).length>1 && <div className="bt-market"><Select label="Market" values={Object.keys(sample.markets)} value={symbol} disabled={!ready || busy} onChange={e => setSymbol(e.target.value)}/></div>}
         <SlidingSelection className="bt-timeframes" value={timeframe} role="group" aria-label="Chart timeframe">
           {shortcuts.map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
@@ -551,11 +551,19 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </div>
 
       <div className="bt-tools">
-        {!session.auto_resolution&&!session.one_second&&<SlidingSelection className="bt-seg" value={paneCount} role="group" aria-label="Chart layout">
-          <button type="button" data-slide-value={1} aria-label="Single chart" title="Single chart" aria-pressed={paneCount===1} onClick={()=>onLayoutCount(1)}>Ⅰ</button>
-          <button type="button" data-slide-value={2} aria-label="Toggle two charts" title="Two charts" aria-pressed={paneCount===2} onClick={()=>onLayoutCount(paneCount===2?1:2)}>Ⅱ</button>
-          <button type="button" data-slide-value={3} aria-label="Toggle three charts" title="Three charts" aria-pressed={paneCount===3} onClick={()=>onLayoutCount(paneCount===3?1:3)}>Ⅲ</button>
-        </SlidingSelection>}
+        <SlidingSelection className="bt-seg bt-chart-layout" value={paneCount} role="group" aria-label="Chart layout">
+          {[1,2,3].map(count=>{
+            const label=['Single chart','Two charts','Three charts'][count-1];
+            return <button key={count} type="button" data-slide-value={count}
+              aria-label={count===1?label:`Toggle ${label.toLowerCase()}`} title={label}
+              aria-pressed={paneCount===count} disabled={!ready||busy||sessionBusy}
+              onClick={()=>onLayoutCount(paneCount===count?1:count)}>
+              <span className={`bt-layout-preview bt-layout-preview-${count}`} aria-hidden="true">
+                {Array.from({length:count},(_,index)=><span key={index}/>)}
+              </span>
+            </button>;
+          })}
+        </SlidingSelection>
         {twoCharts&&<button className="bt-icon" aria-label="Sync intervals" title={`Sync intervals (${chartGroup.syncIntervals?'On':'Off'})`} aria-pressed={chartGroup.syncIntervals} onClick={onToggleIntervals}><Link2 size={15}/></button>}
         {twoCharts&&<button className="bt-icon" aria-label="Sync crosshair" title={`Sync crosshair (${chartGroup.syncCrosshair?'On':'Off'})`} aria-pressed={chartGroup.syncCrosshair} onClick={onToggleCrosshair}><Crosshair size={15}/></button>}
         <span className="bt-toolbar-sep" aria-hidden="true"/>
@@ -575,7 +583,8 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
         {twoCharts ? (
           <button type="button" className={`bt-pane-tag${selected?' is-active':''}`} aria-pressed={selected} onClick={onSelect}>
             {symbol} · {timeframeName}
-            <small title={paneId===tradingPane?'Trading chart':'Comparison chart'}>{paneId===tradingPane?'Trade':'Comp'}</small>
+            <small title={paneId===tradingPane?'Trading chart':symbol===session.root?'Same-market chart':'Comparison chart'}>
+              {paneId===tradingPane?'Trade':symbol===session.root?'View':'Comp'}</small>
           </button>
         ) : (
           <span className="bt-ohlc-sym">{symbol} · {timeframeName}</span>

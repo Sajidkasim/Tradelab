@@ -187,3 +187,18 @@ def test_hosted_auto_minute_day_uses_single_execution_chunk_without_compact_head
         res = client.post('/api/backtesting/sessions', json=dict(day=mixed[1], auto_resolution=True, instrument='MNQ', start_time='00:01'))
         assert res.status_code == 200
         assert reads == [replay_archive.key(digest)]
+
+
+def test_auto_layout_defaults_to_one_minute_and_persists_before_chart_load(local,mixed):
+    client,_=local
+    base='/api/backtesting/sessions'
+    response=client.post(base,json=dict(instrument='MNQ',day=mixed[0],start_time='00:00:01',
+                                        auto_resolution=True,pane_count=3))
+    assert response.is_success,response.text
+    data=response.json()
+    assert data['session']['one_second']
+    assert not data['session']['comparison_charts']
+    assert data['layout']['chartGroup']['paneCount']==3
+    assert {data[key]['timeframe'] for key in ['layout','layout_secondary','layout_tertiary']}=={'1'}
+    reopened=client.get(base+'/'+data['session']['id']).json()
+    assert reopened['layout']==data['layout']

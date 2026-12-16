@@ -76,11 +76,11 @@ export default function BacktestingDatePicker({dates, secondDates, month, setMon
           onClick={() => browseMonth(moveMonth(month, 1))}>→</Button>
       </div>
     </div>
-    {dateError && <small role="status">{dateError}</small>}
     <div className="bt-date-calendar" role="group" aria-label={utcMonth.format(first)}>
       {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(label => <small key={label}>{label}</small>)}
       {Array.from({length: leading}, (_, index) => <span key={`blank-${index}`}/>)}
-      {Array.from({length: days}, (_, index) => {
+      {Array.from({length: 42 - leading}, (_, index) => {
+        if (index >= days) return <span key={`trailing-${index}`} aria-hidden="true"/>;
         const key = `${month}-${String(index + 1).padStart(2, '0')}`;
         const exists = available.has(key);
         const label = utcDay.format(new Date(`${key}T00:00:00Z`));
@@ -91,6 +91,8 @@ export default function BacktestingDatePicker({dates, secondDates, month, setMon
       })}
     </div>
     {secondDates&&<small>• Minute only · Other available dates include seconds.</small>}
-    <small>Greyed-out dates have no replay data for this market.</small>
+    <small className="bt-date-message" role={dateError?'status':undefined}>
+      {dateError || 'Greyed-out dates have no replay data for this market.'}
+    </small>
   </div>;
 }

@@ -55,3 +55,37 @@ test('the trading calendar follows each market’s available dates', async ({pag
   await expect(calendar.getByRole('button', {name: 'Previous month'})).toBeDisabled();
   await expect(calendar.getByRole('button', {name: '4 February 2025', exact: true})).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('month navigation and date selection keep the calendar in the same position', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 1100});
+  await page.route('**/api/backtesting/sessions', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const listing = await response.json();
+    Object.assign(listing.history, {
+      sample_day: '2025-01-06',
+      available_days: ['2025-01-06', '2025-06-02'],
+      nq_one_second_days: ['2025-01-06'],
+    });
+    await route.fulfill({response, json: listing});
+  });
+  await page.goto('http://127.0.0.1:8119/backtesting');
+  await page.getByRole('button', {name: 'New session', exact: true}).click();
+  const setup = page.getByRole('dialog', {name: 'New backtesting session'});
+  const date = setup.getByLabel('UTC date or month');
+  const next = setup.getByRole('button', {name: 'Next month'});
+  await date.fill('2025-01');
+  const initial = await next.boundingBox();
+  const gridHeight = (await setup.getByRole('group', {name: 'January 2025', exact: true}).boundingBox()).height;
+  for (const month of ['February', 'March', 'April', 'May', 'June']) {
+    await page.mouse.click(initial.x + initial.width / 2, initial.y + initial.height / 2);
+    const grid = setup.getByRole('group', {name: `${month} 2025`, exact: true});
+    await expect(grid).toBeVisible();
+    expect(Math.abs((await grid.boundingBox()).height - gridHeight)).toBeLessThan(1);
+    expect(Math.abs((await next.boundingBox()).y - initial.y)).toBeLessThan(1);
+  }
+  await setup.getByRole('button', {name: '2 June 2025', exact: true}).click();
+  await expect(date).toHaveValue('2025-06-02');
+  await expect(setup.getByRole('button', {name: 'Open session'})).toBeEnabled();
+  expect(Math.abs((await next.boundingBox()).y - initial.y)).toBeLessThan(1);
+});
