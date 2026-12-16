@@ -14,6 +14,7 @@ import {activeContractAt} from './replayContractRolls';
 import {sessionOptions} from './replaySessionRanges';
 import {recordTiming} from './replayTiming';
 import {drawingSignature,installDrawingPerformance,latestLayoutWriter} from './replayDrawingPerformance';
+import {installCrispCandleRendering} from './replayCandleRendering';
 import {ReplayHistoryFeed} from './ReplayHistoryFeed';
 import {streamReplayBars} from './replayChartStream';
 import {startReplayClock,nextReplayCursor, REPLAY_ZONES, clockParts, replayZone, replayClockLabel} from './replayClock';
@@ -261,7 +262,8 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       if(layout.priceScale&&native?.scene?.panes?.get('price'))native.scene.panes.get('price').manualScale=layout.priceScale;
       drawingGeometry.current=installDrawingGeometry(chart);
       const removeDrawingPerformance=installDrawingPerformance(chart);
-      unsubscribers.push(drawingGeometry.current,()=>{removeDrawingPerformance();removeDrawingInteractions()});
+      const removeCrispCandles=installCrispCandleRendering(chart);
+      unsubscribers.push(drawingGeometry.current,()=>{removeCrispCandles();removeDrawingPerformance();removeDrawingInteractions()});
       for(const event of ['drawing:favorites','drawing:templates','drawing:defaults','drawing:created','drawing:edited','drawing:removed','drawing:selected','indicator:added','indicator:removed','indicator:inputs','indicator:visibility','indicator:moved','pane:changed','priceStyle:change','viewport:changed'])unsubscribers.push(chart.on(event,dirtyLayout));
       // Includes settings edits, undo/redo and wheel/price-scale gestures. A layout
       // snapshot is never constructed while a pointer is held down.
