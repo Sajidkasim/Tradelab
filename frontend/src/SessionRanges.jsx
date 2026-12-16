@@ -2,7 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {api} from './api';
 import {indicatorVisible,intervalChoices} from './replayPreferences';
 import {timeframeLabel} from './backtestingBars';
-import {sessionRanges,sessionOptions,sessionWall} from './replaySessionRanges';
+import {sessionRanges,sessionOptions,indexMinuteBuckets,revealedSampleMinutes} from './replaySessionRanges';
 import {replayProjector} from './replayViewport';
 import {Modal,Button,Field,Select} from './components';
 export function SessionRangeSettings({value,onSave,onClose}){
@@ -14,20 +14,27 @@ export function SessionRangeSettings({value,onSave,onClose}){
  {[['dashboard','Show dashboard'],['advanced','Advanced dashboard (high, low, range, volume)'],['sessionDividers','Show sessions divider'],['dailyDividers','Show daily divider']].map(([key,label])=><label key={key}><input type="checkbox" checked={draft[key]} onChange={e=>update(key,e.target.checked)}/>{label}</label>)}
  {error&&<p role="alert">{error}</p>}<div className="settings-actions"><Button disabled={busy} onClick={async()=>{if(draft.sessions.some(s=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.end)||s.start===s.end)){setError('Choose distinct valid opening and closing times.');return}setBusy(true);try{await onSave(sessionOptions(draft));onClose()}catch(e){setError(e.message)}finally{setBusy(false)}}}>Save as my default</Button><Button onClick={onClose}>Cancel</Button></div></div></Modal>
 }
-export default function SessionRanges({chart,sample,symbol,session,cursor,clock,options,id,timeframe}){
- const shown=options.enabled&&indicatorVisible(timeframe,options.maximum);
- const [history,setHistory]=useState({key:'',bars:[]}),[status,setStatus]=useState(''),[geometry,setGeometry]=useState(null);
- useEffect(()=>{if(!shown)return;const controller=new AbortController();let alive=true;
- (async()=>{setStatus('Loading session history…');let collected=[],before;
- for(let page=0;page<65;page++){
- const q=new URLSearchParams({root:symbol,timeframe:'1',cursor:String(cursor),limit:'1000',...(before?{before:String(before)}:{})});
- const reply=await api(`/backtesting/sessions/${session.id}/chart-history?${q}`,{signal:controller.signal});if(!alive)return;
- collected=[...reply.bars,...collected];const dates=new Set(collected.map(b=>new Date(b.time).toISOString().slice(0,10)));
- if(reply.exhausted||!reply.bars.length||dates.size>=options.days+2)break;before=reply.bars[0].time;
- }if(alive){setHistory({key:session.id+symbol,bars:collected});setStatus('')}
- })().catch(e=>{if(alive&&e.name!=='AbortError')setStatus('Session history unavailable. Reopen Session ranges to retry.')});return()=>{alive=false;controller.abort()};
- },[session.id,symbol,options.enabled,options.days,options.zone,shown]);
- const data=useMemo(()=>{if(!shown)return {ranges:[],days:[]};const all=new Map((history.key===session.id+symbol?history.bars:[]).map(b=>[b.time,b]));for(const b of sample.markets[symbol].bars)if(b.time<=clock)all.set(b.time,b);return sessionRanges([...all.values()].sort((a,b)=>a.time-b.time),options,clock)},[history,sample,symbol,clock,options,session.id,shown]);
+ export default function SessionRanges({chart,sample,symbol,session,cursor,clock,options,id,timeframe}){
+  const shown=options.enabled&&indicatorVisible(timeframe,options.maximum);
+  const [history,setHistory]=useState({id:'',symbol:'',bars:[]}),[status,setStatus]=useState(''),[geometry,setGeometry]=useState(null);
+  useEffect(()=>{if(!shown)return;const controller=new AbortController();let alive=true;
+  (async()=>{setStatus('Loading session history…');let collected=[],before;
+  for(let page=0;page<65;page++){
+  const q=new URLSearchParams({root:symbol,timeframe:'1',cursor:String(cursor),limit:'1000',...(before?{before:String(before)}:{})});
+  const reply=await api(`/backtesting/sessions/${session.id}/chart-history?${q}`,{signal:controller.signal});if(!alive)return;
+  collected=[...reply.bars,...collected];const dates=new Set(collected.map(b=>new Date(b.time).toISOString().slice(0,10)));
+  if(reply.exhausted||!reply.bars.length||dates.size>=options.days+2)break;before=reply.bars[0].time;
+  }if(alive){setHistory({id:session.id,symbol,bars:collected});setStatus('')}
+  })().catch(e=>{if(alive&&e.name!=='AbortError')setStatus('Session history unavailable. Reopen Session ranges to retry.')});return()=>{alive=false;controller.abort()};
+  },[session.id,session.day,symbol,options.enabled,options.days,options.zone,shown]);
+  const sampleBars=sample.markets[symbol]?.bars||[];
+  const sampleMinutes=useMemo(()=>indexMinuteBuckets(sampleBars),[sampleBars]);
+  const data=useMemo(()=>{
+   if(!shown)return {ranges:[],days:[]};
+   const all=new Map((history.id===session.id&&history.symbol===symbol?history.bars:[]).map(b=>[b.time,b]));
+   for(const b of revealedSampleMinutes(sampleBars,sampleMinutes,clock))all.set(b.time,b);
+   return sessionRanges([...all.values()].sort((a,b)=>a.time-b.time),options,clock);
+  },[history,sampleBars,sampleMinutes,symbol,clock,options,session.id,shown]);
  useEffect(()=>{if(!chart||!shown)return;let raf;const paint=()=>{const p=replayProjector(chart),pane=p?.paneRect('price');if(p&&pane){const result={left:chart.renderer.renderer.plot?.offsetLeft||0,width:p.width,top:pane.top,height:pane.height,ranges:data.ranges.map(g=>({...g,x:p.xOf(g.first),right:p.xOf(g.last+60000),y:p.yOf(g.high,'price'),bottom:p.yOf(g.low,'price')})),days:data.days.map(([day,time])=>({day,x:p.xOf(time)}))};setGeometry(old=>JSON.stringify(old)===JSON.stringify(result)?old:result)}raf=requestAnimationFrame(paint)};paint();return()=>cancelAnimationFrame(raf)},[chart,data,shown]);
  if(!shown||!geometry)return null;
  const latest=options.sessions.filter(s=>s.enabled).map(s=>data.ranges.filter(g=>g.name===s.name).at(-1));

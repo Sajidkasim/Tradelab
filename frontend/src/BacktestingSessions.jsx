@@ -328,7 +328,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
       }}/>
     {form.instrument==='MNQ'&&<small>MNQ simulation uses NQ prices and volume with MNQ sizing ($2 per point) and fees.</small>}
     <div className="bt-session-timing">
-      <BacktestingDatePicker key={form.instrument+form.paneCount} secondDates={secondDates} dates={tradingDates} month={calendarMonth}
+      <BacktestingDatePicker key={`${form.instrument}:${form.paneCount}:${Boolean(form.minuteOnly)}`} secondDates={secondDates} dates={tradingDates} month={calendarMonth}
         setMonth={value=>{setCalendarMonth(value);if(!form.day.startsWith(value))change('day','')}}
         day={form.day} selectDate={value=>change('day',value)}/>
       <div className="stack">

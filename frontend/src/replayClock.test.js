@@ -41,3 +41,15 @@ it('labels the replay clock with a DST-aware UTC offset in 24h format',async()=>
  expect(replayClockLabel(Date.parse('2026-01-05T19:32:05Z'),'America/New_York')).toBe('14:32:05 (UTC-5)');
  expect(replayClockLabel(Date.parse('2026-07-06T18:32:05Z'),'UTC')).toBe('18:32:05 (UTC)');
 });
+it('skips Sunday 18:00 open when jumping from Friday to NY 09:30 or London 02:00 and lands on Monday',()=>{
+ const friday10am=Date.parse('2025-01-10T15:00:00Z'); // Fri 10:00 EST
+ const sundayBars=['23:00','23:30','23:59'].map(t=>({time:Date.parse(`2025-01-12T${t}:00Z`)-60000}));
+ const mondayBars=['00:00','01:00','06:59','07:00','14:29','14:30'].map(t=>({time:Date.parse(`2025-01-13T${t}:00Z`)-60000}));
+ expect(nextSessionCursor(sundayBars,-1,'09:30',60000,friday10am)).toBeNull();
+ expect(nextSessionCursor(sundayBars,-1,'02:00',60000,friday10am)).toBeNull();
+ expect(nextSessionCursor(sundayBars,-1,'20:00',60000,friday10am)).toBeNull();
+ expect(nextSessionCursor(sundayBars,-1,'18:00',60000,friday10am)).toBe(0);
+ expect(nextSessionCursor(mondayBars,-1,'20:00',60000,friday10am)).toBe(1); // Sun 20:00 EST = Mon 01:00 UTC
+ expect(nextSessionCursor(mondayBars,-1,'02:00',60000,friday10am)).toBe(3); // Mon 02:00 EST = Mon 07:00 UTC
+ expect(nextSessionCursor(mondayBars,-1,'09:30',60000,friday10am)).toBe(5); // Mon 09:30 EST = Mon 14:30 UTC
+});

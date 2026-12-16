@@ -16,3 +16,36 @@ export function sessionRanges(bars,options,clock){
  const lastDays=[...new Set([...groups.values()].map(g=>g.day))].sort().slice(-options.days);
  return {ranges:[...groups.values()].filter(g=>lastDays.includes(g.day)),days:[...days].filter(([day])=>day>=lastDays[0])};
 }
+export function indexMinuteBuckets(bars){
+ const buckets=[];
+ for(let i=0;i<bars.length;i++){
+  const bar=bars[i],minute=Math.floor(bar.time/60000)*60000,last=buckets.at(-1);
+  if(last&&last.time===minute){
+   last.endTime=bar.time;last.endIdx=i;
+   if(bar.high>last.high)last.high=bar.high;
+   if(bar.low<last.low)last.low=bar.low;
+   last.close=bar.close;last.volume+=(bar.volume||0);
+  }else{
+   buckets.push({time:minute,endTime:bar.time,open:bar.open,high:bar.high,low:bar.low,close:bar.close,volume:bar.volume||0,startIdx:i,endIdx:i});
+  }
+ }
+ return buckets;
+}
+export function revealedSampleMinutes(bars,buckets,clock){
+ if(!buckets.length)return [];
+ let lo=0,hi=buckets.length;
+ while(lo<hi){const mid=(lo+hi)>>>1;if(buckets[mid].time<=clock)lo=mid+1;else hi=mid}
+ if(!lo)return [];
+ const lastIndex=lo-1,last=buckets[lastIndex];
+ if(last.endTime<=clock)return buckets.slice(0,lo);
+ let open,high=-Infinity,low=Infinity,close,volume=0;
+ for(let i=last.startIdx;i<=last.endIdx&&bars[i].time<=clock;i++){
+  const bar=bars[i];
+  if(open===undefined)open=bar.open;
+  if(bar.high>high)high=bar.high;
+  if(bar.low<low)low=bar.low;
+  close=bar.close;volume+=(bar.volume||0);
+ }
+ if(open===undefined)return buckets.slice(0,lastIndex);
+ return [...buckets.slice(0,lastIndex),{time:last.time,open,high,low,close,volume}];
+}

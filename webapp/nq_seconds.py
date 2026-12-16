@@ -10,7 +10,7 @@ from pathlib import Path
 from stat import S_ISREG
 
 from fastapi import HTTPException
-from services.replay_chart_history import FIELDS, aggregate
+from services.replay_chart_history import FIELDS, aggregate, bucket
 from botocore.exceptions import BotoCoreError, ClientError
 
 ARCHIVE = Path(__file__).resolve().parents[1] / 'data/private/nq-1s'
@@ -78,7 +78,7 @@ def available_dates():
         return ()
 
 
-def read_history(day, config, storage):
+def _read_payload(day, config, storage):
     if config.local:
         if day not in available_dates():
             raise ValueError('No NQ one-second data is available on this date.')
@@ -100,9 +100,18 @@ def read_history(day, config, storage):
             raise HTTPException(503, 'The one-second archive is temporarily unavailable.') from error
     if len(body) > MAX_COMPRESSED_BYTES or hashlib.sha256(body).hexdigest() != digest:
         raise ValueError('The one-second candle file failed its integrity check.')
-    payload = json.loads(gzip.decompress(body))
+    return json.loads(gzip.decompress(body)), digest
+
+
+def read_history(day, config, storage):
+    payload, digest = _read_payload(day, config, storage)
     market = {'contract': payload['contract'], 'bars': [dict(zip(FIELDS, row)) for row in payload['bars']]}
     return {'history_version': 2, 'markets': {'NQ': market}}, digest
+
+
+def read_minute_bars(day, config, storage):
+    payload, digest = _read_payload(day, config, storage)
+    return [dict(zip(FIELDS, row)) for row in aggregate(payload['bars'], '1')], digest
 
 
 def utc_midnight(day):
@@ -129,39 +138,73 @@ def chart_window(bars, timeframe, before, cutoff, limit, after, *, archive_days=
     current = candles_for(bars)
     previous_exhausted = True
     if timeframe.endswith('S') and read_day:
-        earlier_days = [day for day in archive_days if day < current_day
-                        and utc_midnight(day) < before
-                        and (after is None or utc_midnight(day) + 86_400_000 > after)]
+        # Stop paging across multi-week missing-seconds gaps so unrelated months
+        # are not stitched directly onto bar 0 when returning to seconds.
+        contiguous_earlier = []
+        anchor_day = current_day
+        for day in reversed(archive_days):
+            if day >= current_day:
+                continue
+            if (date.fromisoformat(anchor_day) - date.fromisoformat(day)).days > 7:
+                break
+            anchor_day = day
+            if utc_midnight(day) < before and (after is None or utc_midnight(day) + 86_400_000 > after):
+                contiguous_earlier.append(day)
         if after is None:
-            for day in reversed(earlier_days):
+            for day in contiguous_earlier:
                 if len(current) > limit:
                     break
                 current = merge_candles(candles_for(read_day(day)), current)
         else:
             earlier = []
-            for day in earlier_days:
+            for day in reversed(contiguous_earlier):
                 earlier = merge_candles(earlier, candles_for(read_day(day)))
                 if len(earlier) > limit:
                     break
             current = merge_candles(earlier, current)
     elif minute_history:
-        boundary = utc_midnight(current_day)
-        # The seconds archive can extend beyond the end of the minute
-        # archive. Supply the missing tail before merging NY session buckets.
-        for day in reversed(supplemental_days):
-            if day >= current_day:
-                continue
-            if after is None and len(current) > limit:
-                break
-            if after is not None and after >= boundary:
-                break
-            boundary = utc_midnight(day)
-            if boundary < before:
-                current = merge_candles(candles_for(read_minutes(day)), current)
-        if (after is None and len(current) <= limit) or (after is not None and after < boundary):
-            previous = minute_history(before, boundary - 60_000, limit + 2, after)
-            previous_exhausted = previous.get('exhausted', True)
-            current = merge_candles(previous['bars'], current)
+        def earliest_open(day):
+            day_start = utc_midnight(day)
+            opened = bucket(day_start, timeframe)
+            return day_start if opened is None else min(day_start, opened)
+
+        supp = [day for day in supplemental_days if day < current_day]
+        if after is None:
+            boundary = utc_midnight(current_day)
+            # The seconds archive can extend beyond the end of the minute
+            # archive. Supply the missing tail before merging NY session buckets.
+            for day in reversed(supp):
+                if len(current) > limit:
+                    break
+                day_start = utc_midnight(day)
+                if earliest_open(day) < before:
+                    current = merge_candles(candles_for(read_minutes(day)), current)
+                boundary = day_start
+            if len(current) <= limit:
+                previous = minute_history(before, boundary - 60_000, limit + 2, None)
+                previous_exhausted = previous.get('exhausted', True)
+                current = merge_candles(previous['bars'], current)
+        else:
+            first_boundary = utc_midnight(supp[0]) if supp else utc_midnight(current_day)
+            combined = []
+            if after < first_boundary:
+                previous = minute_history(before, first_boundary - 60_000, limit + 2, after)
+                previous_exhausted = previous.get('exhausted', True)
+                combined = list(previous['bars'])
+            for day in supp:
+                day_start = utc_midnight(day)
+                if day_start + 86_400_000 <= after:
+                    continue
+                if earliest_open(day) >= before:
+                    break
+                if len(combined) > limit:
+                    last_returned = combined[limit - 1]['time']
+                    if bucket(day_start, timeframe) != last_returned:
+                        break
+                combined = merge_candles(combined, candles_for(read_minutes(day)))
+            if len(combined) <= limit or (current and combined and combined[-1]['time'] == current[0]['time']):
+                combined = merge_candles(combined, current)
+            current = combined
     selected = current[-limit:] if after is None else current[:limit]
     return {'bars': selected,
             'earliest': bars[0]['time'], 'latest': bars[-1]['time'], 'replay_time': cutoff,

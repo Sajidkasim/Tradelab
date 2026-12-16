@@ -346,9 +346,13 @@ def mount(app,config,workspace):
         index=ROOT/'replay-index.db'
         if not seconds and config.local and index.is_file():
             return indexed_auto_day(day,index.stat().st_mtime_ns)
+        if not seconds and not config.local and archive():
+            return archive().execution_history(day)
         if seconds:
             from .nq_seconds import ARCHIVE, hosted_index
             path=ARCHIVE/f'{day}.json.gz'
+            if config.local and not path.is_file():
+                raise ValueError('No NQ one-second data is available on this date.')
             identity=('auto',day,path.stat().st_mtime_ns if config.local else hosted_index().get(day))
             cached=second_price_cache.get(identity)
             if cached is not None:return cached
@@ -357,14 +361,13 @@ def mount(app,config,workspace):
             return source
         return history(day,'NQ')
 
-    @byte_cache(12*1024*1024,entries=24)
+    @byte_cache(12*1024*1024,entries=128)
     def supplemental_minutes(day,signature):
-        from services.replay_chart_history import aggregate,FIELDS
-        data,digest=history(day,'NQ',True)
+        from .nq_seconds import read_minute_bars
+        bars,digest=read_minute_bars(day,config,app.state.image_storage)
         if not config.local and digest!=signature:
             raise ValueError('One-second chart history changed.')
-        rows=(tuple(bar[field] for field in FIELDS) for bar in data['markets']['NQ']['bars'])
-        return [dict(zip(FIELDS,row)) for row in aggregate(rows,'1')]
+        return bars
 
     def get_record(db,sid):
         value=db.get_setting(_key(sid))
@@ -377,7 +380,7 @@ def mount(app,config,workspace):
         return value
     price_cache=ByteCache(12*1024*1024,entries=2)
     second_price_cache=ByteCache(40*1024*1024,entries=1)
-    @lru_cache(maxsize=512)
+    @lru_cache(maxsize=8192)
     def file_signature(path,stamp):
         return sha256(path.read_bytes()).hexdigest()
 
@@ -465,14 +468,18 @@ def mount(app,config,workspace):
         from .replay_index import days
         return days(Path(path))
 
+    @lru_cache(maxsize=2)
+    def indexed_date_set(path,stamp):
+        return frozenset(indexed_dates(path,stamp))
+
     def second_dates():
         from .nq_seconds import available_dates, hosted_index
-        return available_dates() if config.local else hosted_index()
+        return frozenset(available_dates()) if config.local else hosted_index()
 
     def minute_dates():
         if not config.local:return available_manifest()['days']
         index=ROOT/'replay-index.db'
-        return indexed_dates(str(index),index.stat().st_mtime_ns) if index.is_file() else drill_days()
+        return indexed_date_set(str(index),index.stat().st_mtime_ns) if index.is_file() else frozenset(drill_days())
 
     def next_day(record):
         if record.get('auto_resolution'):

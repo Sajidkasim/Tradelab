@@ -135,3 +135,55 @@ def test_hosted_auto_uses_private_sources_and_rejects_changed_days(tmp_path,monk
         assert len(reads)==3
         seconds[mixed[0]]='0'*64
         assert client.get(url).status_code==409
+
+
+def test_auto_missing_local_second_file_returns_422_not_500(local, mixed, tmp_path):
+    client, _ = local
+    base = '/api/backtesting/sessions'
+    (tmp_path / f'{mixed[2]}.json.gz').unlink()
+    s = client.post(base, json=dict(instrument='MNQ', day=mixed[1], start_time='00:01', auto_resolution=True)).json()['session']
+    # Force stale manifest visibility by testing missing file directly on create/continue.
+    monkey = tmp_path / 'manifest.json'
+    monkey.write_text(json.dumps({'version': 1, 'dates': mixed[::2]}))
+    # Restore mixed[2] absent: available_dates excludes missing files, so test a file removed after manifest lookup
+    # by pointing auto_day at a date whose .json.gz disappears right before read.
+    created = client.post(base, json=dict(instrument='MNQ', day=mixed[0], start_time='00:00:01', auto_resolution=True))
+    assert created.status_code == 200
+    (tmp_path / f'{mixed[0]}.json.gz').unlink()
+    res = client.post(base, json=dict(instrument='MNQ', day=mixed[0], start_time='00:00:01', auto_resolution=True))
+    assert res.status_code == 422
+
+
+def test_hosted_auto_minute_day_uses_single_execution_chunk_without_compact_header(tmp_path, monkeypatch, mixed):
+    import threading
+    from io import BytesIO
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from core.db import Database
+    from webapp import replay_archive
+
+    monkeypatch.setattr(nq_seconds, 'hosted_index', lambda: {mixed[0]: 'a' * 64})
+    start = nq_seconds.utc_midnight(mixed[1])
+    rows = [[start + i * 60000, 100, 101, 99, 100, 1] for i in range(4)]
+    digest, content = replay_archive.pack({'markets': {'NQ': {'contract': 'NQZ4', 'bars': rows}}})
+    path = tmp_path / 'minute-manifest.json'
+    path.write_text(json.dumps({'days': {mixed[1]: digest}, 'charts': 'missing-bundle'}))
+    reads = []
+    def get_object(*, Bucket, Key):
+        reads.append(Key)
+        return {'Body': BytesIO(content)}
+
+    db = Database(str(tmp_path / 'hosted2.db'))
+    db.init()
+    app = FastAPI()
+    app.state.workspaces = SimpleNamespace(workspace_lock=lambda _: threading.RLock(), database=lambda _: db, bump=lambda _: None)
+    app.state.image_storage = SimpleNamespace(client=SimpleNamespace(get_object=get_object))
+    member = {'key': 'owner'}
+    replay_sessions.mount(app, SimpleNamespace(local=False, replay_enabled=True, r2_ready=True, r2_bucket='private',
+                                              replay_archive_manifest=str(path)), lambda: member)
+    # Without X-Primus-Replay-Wire header, auto_day must still use execution_history (not legacy 15-chunk history()).
+    with TestClient(app) as client:
+        res = client.post('/api/backtesting/sessions', json=dict(day=mixed[1], auto_resolution=True, instrument='MNQ', start_time='00:01'))
+        assert res.status_code == 200
+        assert reads == [replay_archive.key(digest)]

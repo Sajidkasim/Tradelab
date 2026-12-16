@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ticketLabelOffset} from './replayTicketLayout';
 import {recordTiming} from './replayTiming';
-import {replayProjector} from './replayViewport';
+import {replayProjector,scrollReplayToLatest} from './replayViewport';
 const money=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(v);
 export default function ReplayCanvasTools({chart,host,frame,session,price,qty,trading,disabled,manageAtRoll,onAction,onOpenClose,pause,onError,cursor,version}){
  const [geometry,setGeometry]=useState(null),[menu,setMenu]=useState(null),[drag,setDrag]=useState(null);
@@ -78,7 +78,7 @@ export default function ReplayCanvasTools({chart,host,frame,session,price,qty,tr
  {trading&&<><button role="menuitem" disabled={disabled||Boolean(ticket)} onClick={()=>place('buy')}>↗ Buy {qty} {session.instrument} @ {menu.price.toFixed(decimals)} {menu.price<=price?'limit':'stop'}</button>
  <button role="menuitem" disabled={disabled||Boolean(ticket)} onClick={()=>place('sell')}>↘ Sell {qty} {session.instrument} @ {menu.price.toFixed(decimals)} {menu.price>=price?'limit':'stop'}</button>
  <hr/></>}<button role="menuitem" onClick={()=>{chart.setVisibleRangePreset('ALL');setMenu(null)}}>Reset chart view</button>
- <button role="menuitem" onClick={()=>{chart.panBy(10000);setMenu(null)}}>Move to last candle</button>
+ <button role="menuitem" onClick={()=>{scrollReplayToLatest(chart,{resetPriceScale:true});setMenu(null)}}>Move to last candle</button>
  <hr/><button role="menuitem" onClick={()=>{chart.renderer.openSettings();setMenu(null)}}>Chart settings…</button>
  </div>}
  </>;

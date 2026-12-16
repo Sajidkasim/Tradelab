@@ -23,14 +23,17 @@ export default function ReplayTrading({onOpenClose,qty,setQty,session,frame,proj
   setPlaying(false);setJumpMenu(false);setPending(true);
   try{
    const target=jumpSettings[jumpSettings.favorite];
+   const originTime=bars[cursor].time+(session.one_second?1000:60000);
    let at=nextSessionCursor(bars,cursor,target,session.one_second?1000:60000);
-   if(at==null&&session.next_day){
+   let currentSession=session;
+   const maxHops=session.auto_resolution?4:1;
+   for(let hop=0;hop<maxHops&&at==null&&currentSession.next_day;hop++){
     const reply=await onContinue(false,true);
+    currentSession=reply.session;
     const next=reply.sample.markets[session.root].bars;
-    at=nextSessionCursor(next,session.auto_resolution?-1:cursor,target,reply.session.one_second?1000:60000,
-      bars[cursor].time+(session.one_second?1000:60000));
+    at=nextSessionCursor(next,currentSession.auto_resolution?-1:cursor,target,currentSession.one_second?1000:60000,originTime);
    }
-   if(at==null){onError('No later matching session time is loaded.');return}
+   if(at==null){onError('No later matching session time is available.');return}
    onCursor(at);
   }catch(error){if(error.detail?.code!=='contract_roll')onError(error.message)}finally{setPending(false)}
  }

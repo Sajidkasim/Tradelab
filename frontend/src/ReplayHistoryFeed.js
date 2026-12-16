@@ -26,13 +26,15 @@ export class ReplayHistoryFeed{
   const controller=new AbortController();this.controllers.set(key,controller);const started=performance.now();const job=api(`/backtesting/sessions/${this.id}/chart-history?${query}`,{signal:controller.signal}).finally(()=>{recordTiming('history-request:'+tf,started);if(this.requests.get(key)===job){this.requests.delete(key);this.controllers.delete(key)}});this.requests.set(key,job);return job;
  }
  cancel(){for(const controller of this.controllers.values())controller.abort()}
+ resetSlot(root,tf){this.slots.delete(this.key(root,tf))}
  finishDay(root,seconds){
   this.cancel();
   // Bring cached higher intervals up to the old close before dropping its bars.
-  // A minute-only date must never contribute to a seconds series.
-  for(const key of this.slots.keys()){
+  // A minute-only date must never contribute to a seconds series, and panned
+  // historical windows must not freeze playback after advancing to a new day.
+  for(const [key,slot] of [...this.slots.entries()]){
    const [symbol,tf]=key.split(':');
-   if(symbol!==root || (!seconds&&tf.endsWith('S')))this.slots.delete(key);
+   if(symbol!==root || (!seconds&&tf.endsWith('S')) || !slot.atTail)this.slots.delete(key);
    else this.view(root,tf,this.read().markets[root].bars.at(-1)?.time);
   }
  }
@@ -55,6 +57,14 @@ export class ReplayHistoryFeed{
   const slot=this.slot(root,tf);if(!slot)return null;
   const {time:current,markets}=this.read();const time=through??current;const minutes=markets[root].bars;if(!slot.atTail||time<=slot.seen)return slot.bars;
   let lo=0,hi=minutes.length;while(lo<hi){const mid=(lo+hi)>>>1;if(minutes[mid].time<=slot.seen)lo=mid+1;else hi=mid}
+  if(String(tf)==='1S'){
+   let end=lo,hiEnd=minutes.length;
+   while(end<hiEnd){const mid=(end+hiEnd)>>>1;if(minutes[mid].time<=time)end=mid+1;else hiEnd=mid}
+   if(end-lo>MAX_CHART_BARS){
+    slot.bars=minutes.slice(end-PLAYBACK_WINDOW,end);
+    slot.leftDone=false;slot.seen=time;return slot.bars;
+   }
+  }
   const regular=this.hours(root)==='rth';
   // New York 4h and calendar boundaries fall on whole UTC hours.
   // A high-speed jump needs one timezone conversion per hour, not per tick.

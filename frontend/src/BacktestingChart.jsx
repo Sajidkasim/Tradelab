@@ -4,7 +4,7 @@ import {api} from './api';
 import {createPortal} from 'react-dom';
 import ReplayTrading from './ReplayTrading';
 import ReplayCanvasTools from './ReplayCanvasTools';
-import {captureReplayView,restoreReplayView,installFreeReplayNavigation,replaceReplayHistory} from './replayViewport';
+import {captureReplayView,restoreReplayView,installFreeReplayNavigation,replaceReplayHistory,scrollReplayToLatest} from './replayViewport';
 import DrawingFavoritesBar,{toolNames} from './DrawingFavoritesBar';
 import Feedback from './Feedback';
 import {indicatorVisible,intervalChoices,intervalOrder,visibilityController} from './replayPreferences';
@@ -293,6 +293,29 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       });
       return;
     }
+    const activeSlot=historyFeed.current.slot(symbol,timeframe);
+    if(chart.market.symbol===`practice:${market.contract}`&&chart.market.timeframe===timeframe&&(!activeSlot||(jumpToLatest.current&&!activeSlot.atTail))){
+      const wantJump=jumpToLatest.current;
+      const key=`practice:${market.contract}|${timeframe}`;
+      if(failedMarket.current===key)return;
+      if(activeSlot&&!activeSlot.atTail)historyFeed.current.resetSlot(symbol,timeframe);
+      historyFeed.current.anchor=null;
+      marketRequest.current={symbol,timeframe};
+      setBusy(true);setError('');
+      marketSettled.current=historyFeed.current.initial(symbol,timeframe).then(series=>{
+        if(chartRef.current!==chart||selection.current.symbol!==symbol||selection.current.timeframe!==timeframe)return;
+        replaceReplayHistory(chart,series);
+        if(follow||wantJump||!activeSlot)scrollReplayToLatest(chart,{resetPriceScale:wantJump});
+        jumpToLatest.current=false;
+        lastRendered.current=series;
+      }).catch(error=>{
+        if(error.name!=='AbortError'&&chartRef.current===chart){failedMarket.current=key;setError(error.message)}
+      }).finally(()=>{
+        marketRequest.current=null;
+        if(chartRef.current===chart){setBusy(false);setMarketVersion(value=>value+1)}
+      });
+      return;
+    }
     if (chart.market.symbol === `practice:${market.contract}` && chart.market.timeframe === timeframe && lastRendered.current===bars) return;
     const previousSymbol = chart.market.symbol;
     const wanted=`practice:${market.contract}`;
@@ -323,7 +346,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     marketSettled.current=historyFeed.current.initial(symbol,timeframe).then(()=>{if(selection.current.symbol!==symbol||selection.current.timeframe!==timeframe)return;drawingGeometry.current?.trace?.('before');return chart.setMarket({symbol:wanted,timeframe})}).then(()=>{
       if(chartRef.current===chart&&selection.current.symbol===symbol&&selection.current.timeframe===timeframe){restoreReplayView(chart,snapshot);drawingGeometry.current?.trace?.('after');lastRendered.current=historyFeed.current.view(symbol,timeframe)||[];renderedHours.current=qqqHours;setBusy(false);syncStudies()}
     }).catch(e=>{if(chartRef.current===chart&&e.name!=='AbortError'){failedMarket.current=wanted+'|'+timeframe;setError(e.message);setBusy(false)}}).finally(()=>{recordTiming('switch:'+timeframe,switchStarted);marketRequest.current=null;if(chartRef.current===chart)setMarketVersion(value=>value+1)});
-  }, [ready, market, symbol, timeframe, qqqHours, bars, syncStudies, follow,marketVersion]);
+  }, [ready, market, symbol, timeframe, qqqHours, bars, replayTime, syncStudies, follow,marketVersion]);
 
   useEffect(()=>{if(!busy&&(ready||error))reportReady(paneId)},[ready,busy,error,paneId,reportReady]);
 
@@ -518,7 +541,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
           {shortcuts.map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
             aria-pressed={timeframe === value} onClick={() => setTimeframe(value)}>{timeframeLabel(value)}</button>)}
         </SlidingSelection>
-        <button type="button" className="bt-tf-add" aria-label="Manage timeframes" title="Save your timeframe shortcuts" onClick={()=>{setPlaying(false);setTimeframeEditor([...shortcuts]);setTimeframeError('')}}><Plus size={14}/></button>
+        <button type="button" className="bt-tf-add" aria-label="Manage timeframes" title="Save your timeframe shortcuts" onClick={()=>{setPlaying(false);setTimeframeEditor([...preferredShortcuts]);setTimeframeError('')}}><Plus size={14}/></button>
       </div>
 
       <div className="bt-tb-group">

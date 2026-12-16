@@ -105,3 +105,22 @@ test('a gap handoff completes the old day and never merges minutes into a second
  expect(feed.view('NQ','1').map(row=>row.close)).toEqual([101,102,103]);
  expect(feed.view('NQ','1')[0].volume).toBe(4);
 });
+
+test('finishDay clears panned non-tail slots and 1S large jumps slice directly to the bounded playback window',async()=>{
+ const start=Date.parse('2025-01-06T00:00:00Z');
+ const seconds=Array.from({length:5000},(_,i)=>bar(start+i*1000,100+i));
+ let state={cursor:0,time:seconds[0].time,markets:{NQ:{bars:seconds}}};
+ const feed=new ReplayHistoryFeed('id',()=>state,()=>{});
+ api.mockResolvedValue({bars:[seconds[0]],exhausted:true,replay_time:seconds[0].time});
+ await feed.initial('NQ','1S');
+ // Large 1S jump (>3000 bars) uses the bounded fast-path directly.
+ state={...state,time:seconds[4999].time};
+ const jumped=feed.view('NQ','1S');
+ expect(jumped).toHaveLength(2250);
+ expect(jumped.at(-1)).toEqual(seconds[4999]);
+ expect(feed.slot('NQ','1S').leftDone).toBe(false);
+ // Non-tail panned slot is dropped on day transition so the chart never freezes on Day 1.
+ feed.slot('NQ','1S').atTail=false;
+ feed.finishDay('NQ',true);
+ expect(feed.slot('NQ','1S')).toBeUndefined();
+});

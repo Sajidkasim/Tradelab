@@ -135,3 +135,77 @@ def test_seconds_only_tail_joins_prior_minutes_without_duplicating_ny_bucket():
         current+1,current,20,None,minute_history=prior,supplemental_days=['2026-11-02'],
         read_minutes=lambda _: [bar(day,99),bar(current-3600000,100)])
     assert [(r['open'],r['close'],r['volume']) for r in result['bars']]==[(98,99,6),(100,101,6)]
+
+
+def test_supplemental_daily_candle_is_not_truncated_when_before_is_pre_midnight():
+    # NY 1D session opens at 22:00 UTC in November (EST). Paging with before=23:00 UTC
+    # on Nov 5 must still include Nov 6's post-midnight bars for the Nov 5 22:00 daily candle.
+    nov5 = nq_seconds.utc_midnight('2026-11-05')
+    nov6 = nq_seconds.utc_midnight('2026-11-06')
+    nov7 = nq_seconds.utc_midnight('2026-11-07')
+    def bar(t, price):
+        return dict(time=t, open=price, high=price, low=price, close=price, volume=2)
+    by_day = {
+        '2026-11-05': [bar(nov5 + 22 * 3600_000, 100)],
+        '2026-11-06': [bar(nov6 + 3600_000, 105), bar(nov6 + 22 * 3600_000, 999)],
+    }
+    result = nq_seconds.chart_window(
+        [bar(nov7, 110)], '1D', nov5 + 23 * 3600_000, nov7, 10, None,
+        minute_history=lambda before, cutoff, limit, after: {'bars': [], 'exhausted': True},
+        supplemental_days=['2026-11-05', '2026-11-06'],
+        read_minutes=lambda day: by_day[day],
+    )
+    assert len(result['bars']) == 1
+    assert result['bars'][0] == {'time': nov5 + 22 * 3600_000, 'open': 100, 'high': 105, 'low': 100, 'close': 105, 'volume': 4}
+
+
+def test_supplemental_after_reads_forward_without_scanning_later_days():
+    days = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05']
+    current = nq_seconds.utc_midnight('2026-11-06')
+    reads = []
+    def read_minutes(day):
+        reads.append(day)
+        start = nq_seconds.utc_midnight(day)
+        return [dict(time=start + i * 60_000, open=100, high=101, low=99, close=100, volume=1) for i in range(10)]
+    after = nq_seconds.utc_midnight('2026-11-02') + 2 * 60_000
+    result = nq_seconds.chart_window(
+        [dict(time=current, open=100, high=101, low=99, close=100, volume=1)], '1',
+        current + 1, current, 5, after,
+        minute_history=lambda *_: {'bars': [], 'exhausted': True},
+        supplemental_days=days, read_minutes=read_minutes,
+    )
+    assert reads == ['2026-11-02']
+    assert len(result['bars']) == 5
+    assert result['exhausted'] is False
+
+
+def test_second_history_does_not_bridge_multi_week_missing_seconds_gap():
+    aug1 = nq_seconds.utc_midnight('2025-08-01')
+    june30 = nq_seconds.utc_midnight('2025-06-30')
+    called = []
+    def read_day(day):
+        called.append(day)
+        return [dict(time=june30, open=100, high=101, low=99, close=100, volume=1)]
+    current = dict(time=aug1, open=200, high=201, low=199, close=200, volume=1)
+    result = nq_seconds.chart_window(
+        [current], '1S', aug1 + 1, aug1, 10, None,
+        archive_days=['2025-06-30', '2025-08-01'], read_day=read_day,
+    )
+    assert called == []
+    assert result['bars'] == [current]
+
+
+def test_read_minute_bars_aggregates_raw_seconds_without_intermediate_dicts(tmp_path, monkeypatch):
+    monkeypatch.setattr(nq_seconds, 'ARCHIVE', tmp_path)
+    day = '2025-01-06'
+    (tmp_path / 'manifest.json').write_text('{"version":1,"dates":["2025-01-06"]}')
+    t0 = nq_seconds.utc_midnight(day)
+    raw = (f'{{"day":"{day}","contract":"NQH5","bars":'
+           f'[[{t0},100,103,99,102,4],[{t0+1000},102,105,101,104,6],[{t0+60000},104,106,103,105,3]]}}').encode()
+    (tmp_path / f'{day}.json.gz').write_bytes(gzip.compress(raw))
+    bars, digest = nq_seconds.read_minute_bars(day, SimpleNamespace(local=True), None)
+    assert len(digest) == 64
+    assert bars == [
+        {'time': t0, 'open': 100, 'high': 105, 'low': 99, 'close': 104, 'volume': 10},
+        {'time': t0 + 60000, 'open': 104, 'high': 106, 'low': 103, 'close': 105, 'volume': 3},
+    ]

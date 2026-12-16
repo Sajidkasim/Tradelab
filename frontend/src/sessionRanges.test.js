@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {SESSION_DEFAULTS,sessionOptions,sessionRanges,sessionWall} from './replaySessionRanges';
+import {SESSION_DEFAULTS,sessionOptions,sessionRanges,sessionWall,indexMinuteBuckets,revealedSampleMinutes} from './replaySessionRanges';
 const bar=(stamp,high=110,low=90)=>({time:Date.parse(stamp),high,low,volume:10});
 it('uses the requested defaults and clamps lookback',()=>{
  expect(SESSION_DEFAULTS.zone).toBe('America/New_York');expect(sessionOptions().days).toBe(5);
@@ -22,4 +22,23 @@ it('keeps only configured recent trading dates and honors disabled sessions',()=
  const bars=['03','06','07','08','09','10'].map(day=>bar(`2023-01-${day}T15:00:00Z`));
  const options=sessionOptions({days:2});expect(sessionRanges(bars,options,Infinity).ranges.map(g=>g.day)).toEqual(['2023-01-09','2023-01-10']);
  options.sessions[2].enabled=false;expect(sessionRanges(bars,options,Infinity).ranges).toEqual([]);
+});
+it('collapses 1-second bars into 1-minute buckets without leaking future seconds inside the forming minute',()=>{
+ const t0=Date.parse('2025-01-06T14:30:00Z');
+ const seconds=[
+  {time:t0,open:100,high:102,low:99,close:101,volume:2},
+  {time:t0+1000,open:101,high:104,low:100,close:103,volume:3},
+  {time:t0+59000,open:103,high:999,low:1,close:999,volume:500},
+  {time:t0+60000,open:105,high:108,low:104,close:107,volume:4},
+  {time:t0+61000,open:107,high:888,low:2,close:888,volume:400},
+ ];
+ const buckets=indexMinuteBuckets(seconds);
+ expect(buckets).toHaveLength(2);
+ expect(revealedSampleMinutes(seconds,buckets,t0+1000)).toEqual([
+  {time:t0,open:100,high:104,low:99,close:103,volume:5},
+ ]);
+ expect(revealedSampleMinutes(seconds,buckets,t0+60000)).toEqual([
+  expect.objectContaining({time:t0,high:999,low:1,close:999,volume:505}),
+  {time:t0+60000,open:105,high:108,low:104,close:107,volume:4},
+ ]);
 });

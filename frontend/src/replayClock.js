@@ -30,14 +30,17 @@ export function nextSessionCursor(bars,cursor,time,barMs=60000,fromTime){
  if(!validClockTime(time)||(!bars[cursor]&&fromTime==null))return null;
  const [h,m]=time.split(':').map(Number),target=h*60+m;
  const now=clockParts(fromTime??(bars[cursor].time+barMs),'America/New_York');
- let lastMinute=null;
+ let lastMinute=null,seenDay=now.day,seenBeforeTarget=now.minutes<target;
  for(let i=cursor+1;i<bars.length;i++){
   const minute=Math.floor((bars[i].time+barMs)/60000);
   if(minute===lastMinute)continue;
   lastMinute=minute;
   const next=clockParts(bars[i].time+barMs,'America/New_York');
+  if(next.day<now.day)continue;
+  if(next.day!==seenDay){seenDay=next.day;seenBeforeTarget=false}
+  if(next.minutes<target){seenBeforeTarget=true;continue}
   if(next.day===now.day&&target<=now.minutes)continue;
-  if(next.day>=now.day&&next.minutes>=target)return i;
+  if(seenBeforeTarget||next.minutes-target<=15)return i;
  }
  return null;
 }
