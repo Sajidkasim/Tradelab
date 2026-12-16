@@ -84,7 +84,7 @@ body:has(.backtesting-workspace){overflow:hidden}
 .bt-dual-chart .bt-replaybar{flex-wrap:wrap;gap:7px}.bt-dual-chart .bt-order-controls{flex:0 0 100%;width:100%;gap:5px}.bt-dual-chart .bt-play-controls{margin-left:0;gap:5px}.bt-dual-chart .bt-session-actions{margin-left:auto;gap:4px}.bt-dual-chart .bt-replaybar .field{width:78px}.bt-dual-chart .bt-speed-slider{width:90px}.bt-dual-chart .bt-speed-slider input{width:55px}.bt-dual-chart .bt-session-actions button{font-size:11px;padding:0 6px}
 .bt-research-confirmations{border:1px solid var(--tl-border);border-radius:10px;padding:14px;min-width:0}.bt-research-confirmations legend{padding:0 6px;font-size:13px;color:var(--tl-ink2)}
 
-.bt-clear-drawings{position:absolute;left:8px;bottom:52px;z-index:4;width:30px;height:30px;display:grid;place-items:center;background:var(--bt-surface);color:var(--bt-ink);border:1px solid var(--bt-border);border-radius:5px;cursor:pointer}
+.bt-clear-drawings{position:absolute;left:8px;bottom:52px;z-index:39;width:30px;height:30px;display:grid;place-items:center;background:var(--bt-surface);color:var(--bt-ink);border:1px solid var(--bt-border);border-radius:5px;cursor:pointer}
 .bt-statusbar .bt-sample{margin-left:auto;font-variant-numeric:tabular-nums;cursor:pointer}.bt-statusbar .bt-sample:focus-visible{outline:2px solid var(--bt-accent);outline-offset:3px}
 
 .bt-ticket-drag{cursor:ns-resize;touch-action:none}.bt-ticket-drag:hover{filter:brightness(1.15);outline:1px solid currentColor}.bt-ticket-line.dropping{transition:top 80ms ease-out}.bt-ticket-layer:has(.bt-ticket-drag:active) .bt-ticket-line{transition:none}.bt-risk-zone{position:absolute;left:42px;right:70px;pointer-events:none;background:#d368711a}.bt-risk-zone.target{background:#3894831a}
@@ -334,8 +334,9 @@ body:has(.backtesting-workspace){overflow:hidden}
 }
 .bt-tb-timeframes {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 235px;
 }
+.bt-tb-timeframes > :is(small,.bt-market) { flex-shrink:0; white-space:nowrap; }
 .bt-tb-timeframes .bt-timeframes {
   flex: 0 1 auto;
   min-width: 0;
@@ -476,7 +477,7 @@ body:has(.backtesting-workspace){overflow:hidden}
   position: absolute;
   top: 8px;
   left: 54px;
-  z-index: 3;
+  z-index: 39;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -680,6 +681,7 @@ body:has(.backtesting-workspace){overflow:hidden}
 /* The shared toolbar owns the scroll on phones, including the timeframe row. */
 .bt-mobile-charts { display: none; }
 @media (max-width: 720px) {
+  .bt-tb-timeframes, .bt-tb-timeframes .bt-timeframes { flex:none; min-width:max-content; }
   .bt-shared-toolbar .bt-toolbar .bt-timeframes {
     width: auto;
     max-width: none;
@@ -705,6 +707,8 @@ body:has(.backtesting-workspace){overflow:hidden}
 @media (max-width: 560px) {
   .bt-session-timing { grid-template-columns:minmax(0,1fr); }
 }
+.bt-minute-option { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--tl-ink2); }
+.bt-minute-option input[type="checkbox"] { width:16px; height:16px; margin:0; accent-color:var(--desk-focus); }
 .bt-date-field { margin:0; }
 .bt-date-field > label { font-size:13px; font-weight:600; color:var(--tl-ink2); }
 .bt-date-toolbar { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; }
@@ -726,6 +730,11 @@ body:has(.backtesting-workspace){overflow:hidden}
 .bt-date-calendar > button:is(:hover:not(:disabled),[aria-pressed="true"]) {
   background:var(--desk-selected);
   border-color:var(--desk-focus);
+}
+.bt-date-calendar > .bt-minute-date { position:relative; }
+.bt-date-calendar > .bt-minute-date::after {
+  content:""; position:absolute; bottom:2px; left:50%; transform:translateX(-50%);
+  width:4px; height:4px; border-radius:50%; background:currentColor;
 }
 .bt-date-calendar > button:disabled { opacity:.33; border-color:transparent; cursor:default; }
 .bt-date-calendar > button:focus-visible { outline:2px solid var(--desk-focus); outline-offset:1px; }

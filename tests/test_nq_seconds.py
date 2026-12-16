@@ -121,3 +121,17 @@ def test_contract_changes_only_at_roll_and_dated_mapping_end_is_exclusive():
     mappings = {'NQH6': [{'symbol': '123', 'start_date': sunday, 'end_date': monday}]}
     assert dated_instrument(mappings, sunday, 'NQH6') == 123
     assert dated_instrument(mappings, monday, 'NQH6') is None
+
+
+def test_seconds_only_tail_joins_prior_minutes_without_duplicating_ny_bucket():
+    current = nq_seconds.utc_midnight('2026-11-03')
+    day = current - 86400000
+    def bar(t,price):
+        return dict(time=t,open=price,high=price,low=price,close=price,volume=3)
+    def prior(before,cutoff,limit,after):
+        assert cutoff == day - 60000
+        return {'bars':[bar(day-2*3600000,98)]}
+    result=nq_seconds.chart_window([bar(current,101),bar(current+1000,999)],'1D',
+        current+1,current,20,None,minute_history=prior,supplemental_days=['2026-11-02'],
+        read_minutes=lambda _: [bar(day,99),bar(current-3600000,100)])
+    assert [(r['open'],r['close'],r['volume']) for r in result['bars']]==[(98,99,6),(100,101,6)]

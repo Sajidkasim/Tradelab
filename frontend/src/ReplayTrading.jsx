@@ -19,7 +19,21 @@ export default function ReplayTrading({onOpenClose,qty,setQty,session,frame,proj
  const jumpRef=useRef(null);
  useEffect(()=>{if(!jumpMenu)return;const close=e=>{if(e.type==='keydown'?e.key==='Escape':!jumpRef.current?.contains(e.target))setJumpMenu(false)};document.addEventListener('pointerdown',close);document.addEventListener('keydown',close);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)}},[jumpMenu]);
  const names={asia:'Asia session',london:'London session',newyork:'New York session',dayopen:'Next day open'};
- async function jump(){setPlaying(false);setJumpMenu(false);setPending(true);try{let at=nextSessionCursor(bars,cursor,jumpSettings[jumpSettings.favorite],session.one_second?1000:60000);if(at==null&&session.next_day){const reply=await onContinue();at=nextSessionCursor(reply.sample.markets[session.root].bars,cursor,jumpSettings[jumpSettings.favorite],session.one_second?1000:60000)}if(at==null){onError(session.one_second?'No later matching session time remains on this one-second replay date.':'No matching session time is loaded yet. Continue replay to load the next trading day.');return}onCursor(at)}catch(error){if(error.detail?.code!=='contract_roll')onError(error.message)}finally{setPending(false)}}
+ async function jump(){
+  setPlaying(false);setJumpMenu(false);setPending(true);
+  try{
+   const target=jumpSettings[jumpSettings.favorite];
+   let at=nextSessionCursor(bars,cursor,target,session.one_second?1000:60000);
+   if(at==null&&session.next_day){
+    const reply=await onContinue(false,true);
+    const next=reply.sample.markets[session.root].bars;
+    at=nextSessionCursor(next,session.auto_resolution?-1:cursor,target,reply.session.one_second?1000:60000,
+      bars[cursor].time+(session.one_second?1000:60000));
+   }
+   if(at==null){onError('No later matching session time is loaded.');return}
+   onCursor(at);
+  }catch(error){if(error.detail?.code!=='contract_roll')onError(error.message)}finally{setPending(false)}
+ }
  const [transferSuccess,setTransferSuccess]=useState(false);
  const [transfer,setTransfer]=useState(null),[transferSetup,setTransferSetup]=useState(emptyReplaySetup),[destination,setDestination]=useState('both'),[transferMessage,setTransferMessage]=useState('');
  const [transferRisk, setTransferRisk] = useState('');
@@ -37,7 +51,7 @@ export default function ReplayTrading({onOpenClose,qty,setQty,session,frame,proj
  const tradeBusy=disabled||comparison||finished||Boolean(frame.position)||Boolean(frame.order);
  async function run(kind,order){setPlaying(false);setPending(true);try{await onAction(kind,order);setTicket(null)}catch(e){onError(e.message)}finally{setPending(false)}}
  function place(side){setPlaying(false);if(type!=='market'){setTicket({side,price:String(price)});return}run('order',{side,type,qty:Number(qty),stop:stop===''?null:Number(stop),target:target===''?null:Number(target)})}
- const closed=projection.trades.filter(item=>item.exit_cursor<=cursor);
+ const closed=projection.trades.filter(item=>item.exit_cursor<=cursor+(session.bar_offset||0));
  const netPnl=(frame.equity??session.capital)-session.capital;
  const netPct=session.capital>0?(netPnl/session.capital)*100:0;
  const wins=closed.filter(t=>t.net>0).length;

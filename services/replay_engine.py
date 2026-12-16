@@ -42,7 +42,7 @@ def validate_order(order, reference, spec, *, open_position=False):
         raise ValueError('The target must be on the profit side of entry.')
     return {k:order.get(k) for k in ('side','type','qty','price','stop','target')}
 
-def project(bars, spec, commands, *, compact=False):
+def project(bars, spec, commands, *, compact=False, checkpoint=None, offset=0, capture=False):
     if not bars:raise ValueError('This session has no candles.')
     instrument=INSTRUMENTS[spec['instrument']]
     capital=float(spec['capital']);fee=float(spec['commission']);slip=spec['slippage']*instrument.tick_size
@@ -53,11 +53,18 @@ def project(bars, spec, commands, *, compact=False):
     balance=capital;position=None;order=None;closing=None
     from .replay_frames import CompactFrames
     frames=CompactFrames(start) if compact else [];trades=[];fills=[];by_cursor={};previous=start
+    # The wire cursor is local to a day. Trade and order identities remain
+    # monotonic across days, including orders submitted on the last bar.
+    if checkpoint is not None:
+        balance=checkpoint['balance']
+        position,order,closing=deepcopy((checkpoint['position'],checkpoint['order'],checkpoint['closing']))
+        trades=list(checkpoint['trades'])
+        fills=list(checkpoint['fills'])
     for command in commands:
         at=command['at']
         if at<previous or at>=len(bars):raise ValueError('Replay actions must be in time order.')
         previous=at;by_cursor.setdefault(at,[]).append(command)
-    def fill_event(i,kind,**values):fills.append({'cursor':i,'time':bars[i]['time'],'kind':kind,**values})
+    def fill_event(i,kind,**values):fills.append({'cursor':offset+i,'time':bars[i]['time'],'kind':kind,**values})
     def exit_position(i,price,reason,qty=None):
         nonlocal balance,position,closing
         remaining=position['qty']
@@ -70,7 +77,7 @@ def project(bars, spec, commands, *, compact=False):
         closing=None
         if qty<remaining:
             position.setdefault('partial_exits',[]).append({
-                'price':price,'qty':qty,'cursor':i,'time':bars[i]['time'],
+                'price':price,'qty':qty,'cursor':offset+i,'time':bars[i]['time'],
                 'net':round(gross-2*fee*qty,2),'reason':reason,
             })
             position['qty']-=qty
@@ -80,7 +87,7 @@ def project(bars, spec, commands, *, compact=False):
         if legs:
             gross+=math.fsum((leg['price']-position['entry'])*direction*instrument.multiplier*leg['qty'] for leg in legs)
         average_exit=(price*qty+math.fsum(leg['price']*leg['qty'] for leg in legs))/total_qty if legs else price
-        trades.append({**position,'qty':total_qty,'exit':average_exit,'exit_cursor':i,'exit_time':bars[i]['time'],'reason':reason,
+        trades.append({**position,'qty':total_qty,'exit':average_exit,'exit_cursor':offset+i,'exit_time':bars[i]['time'],'reason':reason,
                        'gross':round(gross,2),'fees':round(2*fee*total_qty,2),'net':round(gross-2*fee*total_qty,2)})
         position=None
 
@@ -90,7 +97,7 @@ def project(bars, spec, commands, *, compact=False):
             sign=1 if position['side']=='buy' else -1
             qty=closing['qty']
             exit_position(i,bar['open']-slip*sign,'partial close' if qty<position['qty'] else 'close',qty)
-        if order and i>order['submitted']:
+        if order and offset+i>order['submitted']:
             sign=1 if order['side']=='buy' else -1
             price=None
             if order['type']=='market':price=bar['open']+slip*sign
@@ -103,7 +110,7 @@ def project(bars, spec, commands, *, compact=False):
             if price is not None:
                 position={k:order[k] for k in ('side','qty','stop','target')}
                 position['original_stop']=order.get('stop')
-                position.update(entry=round_to_tick(price,instrument.tick_size),entry_cursor=i,entry_time=bar['time'],instrument=spec['instrument'])
+                position.update(entry=round_to_tick(price,instrument.tick_size),entry_cursor=offset+i,entry_time=bar['time'],instrument=spec['instrument'])
                 balance-=fee*position['qty'];fill_event(i,'entry',side=position['side'],qty=position['qty'],price=position['entry']);order=None
         if position:
             sign=1 if position['side']=='buy' else -1
@@ -132,7 +139,7 @@ def project(bars, spec, commands, *, compact=False):
                 if position or order or closing:raise ValueError('Close the position or cancel the pending order before entering again.')
                 if i==len(bars)-1 and spec.get('close_at_end',True):raise ValueError('The session has ended.')
                 if balance<=0:raise ValueError('No practice capital remains.')
-                order=validate_order(command['order'],bar['close'],spec);order['submitted']=i
+                order=validate_order(command['order'],bar['close'],spec);order['submitted']=offset+i
             elif kind=='amend':
                 if order:
                     submitted=order['submitted']
@@ -198,7 +205,11 @@ def project(bars, spec, commands, *, compact=False):
                 ticket[field+'_result']=None if price is None else round((price-reference)*direction*instrument.multiplier*active['qty'],2)
         frames.append({'ticket':ticket,'cursor':i,'balance':round(balance,2),'equity':round(balance+unrealized,2),'unrealized':round(unrealized,2),
                        'position':visible_position,'order':deepcopy(order)})
-    return {'frames':frames,'trades':trades,'fills':fills}
+    result={'frames':frames,'trades':trades,'fills':fills}
+    if capture:
+        result['checkpoint']={'balance':balance,'position':position,'order':order,'closing':closing,
+                              'trades':trades,'fills':fills}
+    return result
 
 
 def ticket_result(reference,price,side,qty,instrument):

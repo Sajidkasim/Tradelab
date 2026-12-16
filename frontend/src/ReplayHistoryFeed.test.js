@@ -90,3 +90,18 @@ test('failed or non-progressing pages cannot turn viewport events into request s
  expect(feed.pagingDirection('NQ','1',{logicalFrom:-10,logicalTo:0},3)).toBeNull();
  expect(api).toHaveBeenCalledTimes(3);
 });
+
+test('a gap handoff completes the old day and never merges minutes into a seconds series',async()=>{
+ const start=Date.parse('2025-01-06T21:59:00Z');
+ let state={cursor:0,time:start,markets:{NQ:{bars:[bar(start,100),bar(start+1000,101),bar(start+60000,102)]}}};
+ const feed=new ReplayHistoryFeed('id',()=>state,()=>{});
+ api.mockResolvedValue({bars:[bar(start,100)],exhausted:true});
+ await feed.initial('NQ','15S');
+ await feed.initial('NQ','1');
+ feed.finishDay('NQ',false);
+ expect(feed.slot('NQ','15S')).toBeUndefined();
+ const next=Date.parse('2025-01-07T00:00:00Z');
+ state={cursor:0,time:next,markets:{NQ:{bars:[bar(next,103),bar(next+60000,999)]}}};
+ expect(feed.view('NQ','1').map(row=>row.close)).toEqual([101,102,103]);
+ expect(feed.view('NQ','1')[0].volume).toBe(4);
+});

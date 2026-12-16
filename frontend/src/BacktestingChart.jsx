@@ -17,6 +17,7 @@ import {streamReplayBars} from './replayChartStream';
 import {startReplayClock,nextReplayCursor, REPLAY_ZONES, clockParts, replayZone, replayClockLabel} from './replayClock';
 import {Modal, Button, Select, Field} from './components';
 import SlidingSelection from './SlidingSelection';
+import {replayInterval} from './replayResolution';
 import {SECOND_TIMEFRAMES, isSecondTimeframe, timeframeLabel, savedTimeframes, validTimeframe} from './backtestingBars';
 import './backtesting.css';
 import {installDrawingGeometry} from './replayDrawingGeometry';
@@ -45,7 +46,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const [priceScale,setPriceScale]=useState({mode:'price',log:false});
   const closeDrawingMenu=useCallback(()=>setDrawingMenu(null),[]);
   const openDrawingEditor=useCallback((id,tab,template)=>setDrawingEditor({id,tab,template}),[]);
-  const symbol=paneState.symbol,timeframe=paneState.timeframe;
+  const symbol=paneState.symbol,timeframe=replayInterval(paneState.timeframe,session.one_second);
   const qqqHours=paneState.qqqHours==='extended'?'extended':'rth';
   const renderedHours=useRef(qqqHours);
   const setSymbol=value=>{failedMarket.current=null;historyFeed.current?.cancel();onPaneChange(paneId,{symbol:value})};
@@ -57,7 +58,9 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const favoriteBarPosition=useRef(layout.favoriteBarPosition||{x:70,y:70});
   const visibility=useRef(null);if(!visibility.current)visibility.current=visibilityController();
   const [follow,setFollow]=useState(false),[clearDrawings,setClearDrawings]=useState(false);
-  const [playing,setPlaying]=useState(false),[speed,setSpeed]=useState('1'),[step,setStep]=useState('1');
+  const [playing,setPlaying]=useState(false),[speed,setSpeed]=useState('1'),[stepSeconds,setStepSeconds]=useState(1);
+  const step=String(session.one_second?stepSeconds:Math.max(1,stepSeconds/60));
+  const setStep=value=>setStepSeconds(Number(value)*(session.one_second?1:60));
   useEffect(()=>{if(closeTicket)setPlaying(false)},[closeTicket]);
   const timeline=sample.markets[session.root].bars;
   const replayTime=timeline[cursor].time;
@@ -76,11 +79,16 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const failedMarket=useRef(null);
   const jumpToLatest=useRef(false);
   const shortcutKey=session.one_second?'secondShortcuts':'shortcuts';
-  const [shortcuts,setShortcuts]=useState(()=>{
-    const saved=layout[shortcutKey];
-    if(!saved&&session.one_second)return [...SECOND_TIMEFRAMES,...savedTimeframes(JSON.stringify(layout.shortcuts))];
-    return savedTimeframes(JSON.stringify(saved),session.one_second);
-  });
+  const [preferences,setPreferences]=useState(()=>({
+    shortcuts:savedTimeframes(JSON.stringify(layout.shortcuts)),
+    secondShortcuts:layout.secondShortcuts?savedTimeframes(JSON.stringify(layout.secondShortcuts),true)
+      :[...SECOND_TIMEFRAMES,...savedTimeframes(JSON.stringify(layout.shortcuts))],
+  }));
+  const preferredShortcuts=preferences[shortcutKey];
+  const shortcuts=session.auto_resolution&&!preferredShortcuts.includes(timeframe)
+    ?[timeframe,...preferredShortcuts]:preferredShortcuts;
+  const setShortcuts=values=>setPreferences(old=>({...old,[shortcutKey]:values}));
+  useEffect(()=>{setCustomUnit(session.one_second?'seconds':'minutes');setTimeframeEditor(null)},[session.one_second]);
   const shortcutLimit=session.one_second?16:10;
   const [timeframeEditor,setTimeframeEditor]=useState(null),[customInterval,setCustomInterval]=useState('3'),[customUnit,setCustomUnit]=useState(session.one_second?'seconds':'minutes'),[timeframeError,setTimeframeError]=useState('');
   const editableIntervals=timeframeEditor?intervalChoices([...(session.one_second?SECOND_TIMEFRAMES:[]),...timeframeEditor]):[];
@@ -115,8 +123,13 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   const selection = useRef({symbol, timeframe, theme, replayTime});
   selection.current = {symbol, timeframe, theme, replayTime};
   const [historyStatus,setHistoryStatus]=useState(null);
-  const replayRead=useRef(null);replayRead.current={cursor,time:replayTime,markets:sample.markets,qqqHours};
-  const historyFeed=useRef(null);if(!historyFeed.current)historyFeed.current=new ReplayHistoryFeed(session.id,()=>replayRead.current,value=>setHistoryStatus({...value}));
+  const replayRead=useRef(null);
+  const historyFeed=useRef(null);
+  if(session.auto_resolution&&replayRead.current&&replayRead.current.markets!==sample.markets){
+    historyFeed.current.finishDay(symbol,session.one_second);
+  }
+  replayRead.current={cursor,time:replayTime,markets:sample.markets,qqqHours};
+  if(!historyFeed.current)historyFeed.current=new ReplayHistoryFeed(session.id,()=>replayRead.current,value=>setHistoryStatus({...value}));
   const bars = useMemo(() => historyFeed.current.view(symbol,timeframe)||[], [sample,symbol,timeframe,qqqHours,replayTime,ready,marketVersion,historyStatus]);
   const edgeTimer=useRef(null),edgeBusy=useRef(false),edgeNavigation=useRef(0);
   const market = sample?.markets[symbol];
@@ -314,10 +327,13 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
 
   useEffect(()=>{if(!busy&&(ready||error))reportReady(paneId)},[ready,busy,error,paneId,reportReady]);
 
-  useEffect(()=>{if(!ready||busy||secondary||paneCount>2)return;const timer=setTimeout(()=>historyFeed.current.prefetch(symbol),250);return()=>clearTimeout(timer)},[ready,busy,symbol,secondary,paneCount]);
+  const switchingDay=useRef(false);
+  switchingDay.current=session.auto_resolution&&sessionBusy;
+  useEffect(()=>{if(switchingDay.current)historyFeed.current.cancel()},[sessionBusy]);
+  useEffect(()=>{if(!ready||busy||secondary||paneCount>2||switchingDay.current)return;const timer=setTimeout(()=>historyFeed.current.prefetch(symbol),250);return()=>clearTimeout(timer)},[ready,busy,symbol,secondary,paneCount,sessionBusy]);
 
   async function loadEdge(chart){
-    if(edgeBusy.current||marketRequest.current||chartRef.current!==chart)return;
+    if(switchingDay.current||edgeBusy.current||marketRequest.current||chartRef.current!==chart)return;
     const selected=selection.current,slot=historyFeed.current.slot(selected.symbol,selected.timeframe);
     if(!slot?.bars.length)return;
     const range=captureReplayView(chart);if(!range)return;
@@ -337,14 +353,14 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
   async function next(){
     if(!canAdvance)return;
     if(finished){
-      try{await onContinue();onCursor(cursor+1,true)}
+      try{const reply=await onContinue();if(!reply.session.auto_resolution)onCursor(cursor+1,true)}
       catch(error){if(error.detail?.code!=='contract_roll')setError(error.message)}
       return;
     }
     onCursor(nextReplayCursor(timeline,cursor,Number(step),barMs),true);
   }
   const playback=useRef(null),continuing=useRef(null);
-  playback.current={enabled:playing&&canAdvance&&!closeTicket&&!secondary&&ready&&!busy&&!sessionBusy&&!saveError,speed,step,timeline,cursor,finished,nextDay:session.next_day,lastCursor:session.last_cursor,onCursor,onContinue};
+  playback.current={enabled:playing&&canAdvance&&!closeTicket&&!secondary&&ready&&!busy&&!sessionBusy&&!saveError,speed,step,barMs,timeline,cursor,finished,nextDay:session.next_day,lastCursor:session.last_cursor,onCursor,onContinue};
   useEffect(()=>{
     if(saveError||!canAdvance)setPlaying(false);
   },[saveError,canAdvance]);
@@ -356,13 +372,13 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       if(state.finished){
         if(!state.nextDay||continuing.current)return;
         continuing.current=state.timeline.at(-1).time;
-        return Promise.resolve().then(()=>state.onContinue()).then(()=>{
-          state.onCursor(state.cursor+1);
+        return Promise.resolve().then(()=>state.onContinue()).then(reply=>{
+          if(!reply.session.auto_resolution)state.onCursor(state.cursor+1);
         }).catch(error=>{if(error.detail?.code!=='contract_roll')setError(error.message);setPlaying(false)});
       }
       // Multiple due ticks become a single React/chart update for this frame.
       let at=state.cursor;
-      for(let i=0;i<steps&&at<state.lastCursor;i++)at=nextReplayCursor(state.timeline,at,Number(state.step),barMs);
+      for(let i=0;i<steps&&at<state.lastCursor;i++)at=nextReplayCursor(state.timeline,at,Number(state.step),state.barMs);
       state.cursor=at;state.finished=at===state.lastCursor;
       state.onCursor(at);
     }});
@@ -376,7 +392,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
     layoutDirty.current=false;const started=performance.now();
     drawings.current[chart.market.symbol]=chart.drawings.toJSON();
     const native=chart.renderer.renderer;
-    const value={chartGroup:groupRef.current,chartContextVersion:sample.chart_context_version||0,split:twoCharts,symbol,timeframe,qqqHours,clockZone,watermark,watermarkColor:watermarkColorRef.current,minuteWatermarks,[shortcutKey]:shortcuts,sessionRanges:sessionRangeOptions,clockDisplayVersion:2,drawings:drawings.current,favoriteBarPosition:favoriteBarPosition.current,drawingFavorites:layout.drawingFavorites||[],drawingToolFavorites:chart.drawings.favorites(),drawingTemplates:chart.drawings.toolTemplates(),drawingDefaults:chart.drawings.toolDefaults(),config:chart.renderer.getConfig(),viewport:native?.coords?.getViewport?.(),priceScale:native?.scene?.panes?.get('price')?.manualScale,studies:chart.indicators().filter(h=>h.nativeType&&h.nativeType!=='volume').map(h=>({type:h.nativeType,inputs:h.inputValues(),visible:visibility.current.rules.get(h.id)?.visible??h.visible,maximum:visibility.current.rules.get(h.id)?.maximum||''})),...patch};
+    const value={chartGroup:groupRef.current,chartContextVersion:sample.chart_context_version||0,split:twoCharts,symbol,timeframe,...(session.auto_resolution?{timeframePreference:patch.timeframe??paneState.timeframe}:{}),qqqHours,clockZone,watermark,watermarkColor:watermarkColorRef.current,minuteWatermarks,...(session.auto_resolution?preferences:{[shortcutKey]:shortcuts}),sessionRanges:sessionRangeOptions,clockDisplayVersion:2,drawings:drawings.current,favoriteBarPosition:favoriteBarPosition.current,drawingFavorites:layout.drawingFavorites||[],drawingToolFavorites:chart.drawings.favorites(),drawingTemplates:chart.drawings.toolTemplates(),drawingDefaults:chart.drawings.toolDefaults(),config:chart.renderer.getConfig(),viewport:native?.coords?.getViewport?.(),priceScale:native?.scene?.panes?.get('price')?.manualScale,studies:chart.indicators().filter(h=>h.nativeType&&h.nativeType!=='volume').map(h=>({type:h.nativeType,inputs:h.inputValues(),visible:visibility.current.rules.get(h.id)?.visible??h.visible,maximum:visibility.current.rules.get(h.id)?.maximum||''})),...patch};
     const encoded=JSON.stringify(value);recordTiming('drawings:layout-snapshot',started);if(encoded===lastLayout.current)return layoutQueue.current;
     lastLayout.current=encoded;
     onPaneChange(paneId,{visibleRange:chart.getVisibleRange?.(),drawings:value.drawings,priceScale:value.priceScale,viewport:value.viewport});
@@ -496,6 +512,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </div>
 
       <div className="bt-tb-group bt-tb-timeframes">
+        {session.auto_resolution&&<small role="status" title="Execution data for this UTC date">{session.instrument==='MNQ'?'MNQ · NQ prices':'NQ'} · {session.one_second?'1s':'1m'}</small>}
         {Object.keys(sample.markets).length>1 && <div className="bt-market"><Select label="Market" values={Object.keys(sample.markets)} value={symbol} disabled={!ready || busy} onChange={e => setSymbol(e.target.value)}/></div>}
         <SlidingSelection className="bt-timeframes" value={timeframe} role="group" aria-label="Chart timeframe">
           {shortcuts.map(value => <button type="button" key={value} data-slide-value={value} disabled={!ready}
@@ -511,7 +528,7 @@ export default function BacktestingChart({tradingPane,comparisonMarket,closeTick
       </div>
 
       <div className="bt-tools">
-        {!session.one_second&&<SlidingSelection className="bt-seg" value={paneCount} role="group" aria-label="Chart layout">
+        {!session.auto_resolution&&!session.one_second&&<SlidingSelection className="bt-seg" value={paneCount} role="group" aria-label="Chart layout">
           <button type="button" data-slide-value={1} aria-label="Single chart" title="Single chart" aria-pressed={paneCount===1} onClick={()=>onLayoutCount(1)}>Ⅰ</button>
           <button type="button" data-slide-value={2} aria-label="Toggle two charts" title="Two charts" aria-pressed={paneCount===2} onClick={()=>onLayoutCount(paneCount===2?1:2)}>Ⅱ</button>
           <button type="button" data-slide-value={3} aria-label="Toggle three charts" title="Three charts" aria-pressed={paneCount===3} onClick={()=>onLayoutCount(paneCount===3?1:3)}>Ⅲ</button>

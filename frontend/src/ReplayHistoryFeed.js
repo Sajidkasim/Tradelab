@@ -26,6 +26,16 @@ export class ReplayHistoryFeed{
   const controller=new AbortController();this.controllers.set(key,controller);const started=performance.now();const job=api(`/backtesting/sessions/${this.id}/chart-history?${query}`,{signal:controller.signal}).finally(()=>{recordTiming('history-request:'+tf,started);if(this.requests.get(key)===job){this.requests.delete(key);this.controllers.delete(key)}});this.requests.set(key,job);return job;
  }
  cancel(){for(const controller of this.controllers.values())controller.abort()}
+ finishDay(root,seconds){
+  this.cancel();
+  // Bring cached higher intervals up to the old close before dropping its bars.
+  // A minute-only date must never contribute to a seconds series.
+  for(const key of this.slots.keys()){
+   const [symbol,tf]=key.split(':');
+   if(symbol!==root || (!seconds&&tf.endsWith('S')))this.slots.delete(key);
+   else this.view(root,tf,this.read().markets[root].bars.at(-1)?.time);
+  }
+ }
  async prefetch(root){for(const tf of ['240','1D','1W','1M']){if(!this.slot(root,tf))try{await this.initial(root,tf,true)}catch(error){if(error.name==='AbortError')return}}}
  async initial(root,tf,background=false){
   const cached=this.slot(root,tf);if(cached&&(!this.anchor||cached.atTail&&this.anchor>=cached.bars.at(-1)?.time||this.anchor>=cached.bars[0]?.time&&this.anchor<=cached.bars.at(-1)?.time||['1D','1W','1M'].includes(String(tf)))){this.view(root,tf);if(!background)this.onStatus(cached);return cached.bars}
@@ -41,13 +51,22 @@ export class ReplayHistoryFeed{
   if(this.slots.size>12)this.slots.delete(this.slots.keys().next().value);
   return bars;
  }
- view(root,tf){
+ view(root,tf,through){
   const slot=this.slot(root,tf);if(!slot)return null;
-  const {time,markets}=this.read();const minutes=markets[root].bars;if(!slot.atTail||time<=slot.seen)return slot.bars;
+  const {time:current,markets}=this.read();const time=through??current;const minutes=markets[root].bars;if(!slot.atTail||time<=slot.seen)return slot.bars;
   let lo=0,hi=minutes.length;while(lo<hi){const mid=(lo+hi)>>>1;if(minutes[mid].time<=slot.seen)lo=mid+1;else hi=mid}
   const regular=this.hours(root)==='rth';
-  let changed=false;
-  for(let i=lo;i<minutes.length&&minutes[i].time<=time;i++){const bar=minutes[i];const opened=regular?qqqRegularBucket(bar.time,String(tf)):replayBucketOpen(bar.time,String(tf));if(opened==null)continue;
+  // New York 4h and calendar boundaries fall on whole UTC hours.
+  // A high-speed jump needs one timezone conversion per hour, not per tick.
+  const calendar=!regular&&['240','1D','1W','1M'].includes(String(tf));
+  let changed=false,hour,opened;
+  for(let i=lo;i<minutes.length&&minutes[i].time<=time;i++){
+   const bar=minutes[i];
+   if(!calendar||hour!==Math.floor(bar.time/3600000)){
+    hour=Math.floor(bar.time/3600000);
+    opened=regular?qqqRegularBucket(bar.time,String(tf)):replayBucketOpen(bar.time,String(tf));
+   }
+   if(opened==null)continue;
    if(!changed){slot.bars=[...slot.bars];changed=true}
    const bars=slot.bars,last=bars.at(-1);
    if(last?.time===opened)bars[bars.length-1]={...last,high:Math.max(last.high,bar.high),low:Math.min(last.low,bar.low),close:bar.close,volume:(last.volume||0)+(bar.volume||0)};

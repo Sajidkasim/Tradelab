@@ -7,6 +7,7 @@ test('the trading calendar follows each market’s available dates', async ({pag
     if (route.request().method() !== 'GET') return route.continue();
     const response = await route.fetch();
     const listing = await response.json();
+    listing.history.nq_one_second_days = [];
     listing.history.sample_day = '2025-01-06';
     listing.history.available_days = ['2025-01-06', '2025-02-03'];
     listing.history.instruments = [

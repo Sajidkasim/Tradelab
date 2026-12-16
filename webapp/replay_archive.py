@@ -33,11 +33,14 @@ class Archive:
         finally:stream.close()
         if len(body)>MAX_BYTES:raise ValueError('Archive chunk is too large.')
         return unpack(body,digest)
-    def execution_history(self,day):
+    def execution_digest(self,day):
         if day not in self.manifest['days']:raise ValueError('No candles on this date.')
-        selected=self.chunk(self.manifest['days'][day]);start=(date.fromisoformat(day)-timedelta(days=14)).isoformat()
+        start=(date.fromisoformat(day)-timedelta(days=14)).isoformat()
         earlier=[digest for d,digest in self.manifest['days'].items() if start<=d<day]
-        signature=hashlib.sha256(encode({'day':self.manifest['days'][day],'context':earlier,'charts':self.manifest['charts']})).hexdigest()
+        return hashlib.sha256(encode({'day':self.manifest['days'][day],'context':earlier,'charts':self.manifest['charts']})).hexdigest()
+    def execution_history(self,day):
+        signature=self.execution_digest(day)
+        selected=self.chunk(self.manifest['days'][day])
         data={'day':day,'timezone':'UTC','schema':'ohlcv-1m','source':'Databento GLBX.MDP3','history_version':2,'chart_context_version':2,'selection':'Prior-day volume; unadjusted contracts; chart history is paged separately.',
               'markets':{root:{'contract':market['contract'],'bars':records(market['bars'])} for root,market in selected['markets'].items()}}
         return data,signature

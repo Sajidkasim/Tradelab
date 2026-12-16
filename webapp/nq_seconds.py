@@ -118,7 +118,7 @@ def merge_candles(earlier, later):
     return [*earlier, *later]
 
 
-def chart_window(bars, timeframe, before, cutoff, limit, after, *, archive_days=(), read_day=None, minute_history=None):
+def chart_window(bars, timeframe, before, cutoff, limit, after, *, archive_days=(), read_day=None, minute_history=None, supplemental_days=(), read_minutes=None):
     def candles_for(source):
         rows = [tuple(bar[field] for field in FIELDS) for bar in source if bar['time'] <= cutoff]
         candles = rows if timeframe == '1S' else aggregate(rows, timeframe)
@@ -146,6 +146,18 @@ def chart_window(bars, timeframe, before, cutoff, limit, after, *, archive_days=
             current = merge_candles(earlier, current)
     elif minute_history:
         boundary = utc_midnight(current_day)
+        # The seconds archive can extend beyond the end of the minute
+        # archive. Supply the missing tail before merging NY session buckets.
+        for day in reversed(supplemental_days):
+            if day >= current_day:
+                continue
+            if after is None and len(current) > limit:
+                break
+            if after is not None and after >= boundary:
+                break
+            boundary = utc_midnight(day)
+            if boundary < before:
+                current = merge_candles(candles_for(read_minutes(day)), current)
         if (after is None and len(current) <= limit) or (after is not None and after < boundary):
             previous = minute_history(before, boundary - 60_000, limit + 2, after)
             previous_exhausted = previous.get('exhausted', True)

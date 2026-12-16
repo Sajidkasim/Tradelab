@@ -1,4 +1,4 @@
-import {selectTradingDate} from './backtesting-helpers';
+import {newMinuteSession,selectTradingDate} from './backtesting-helpers';
 import {test,expect} from '@playwright/test';
 import {existsSync} from 'node:fs';
 test.skip(!existsSync(new URL('../../data/private/backtesting-preview.json',import.meta.url)), 'Prepare the ignored local Databento sample first.');
@@ -7,7 +7,7 @@ test('full-page chart changes real timeframes, keeps studies through market/them
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  let loads=0;page.on('request',r=>{if(r.url().includes('/api/backtesting/sample'))loads++});
  await page.goto('http://127.0.0.1:8119/backtesting');
- await page.getByRole('button',{name:'New session',exact:true}).click();
+ await newMinuteSession(page);
  const setup=page.getByRole('dialog',{name:'New backtesting session',exact:true});
  const setupLayout=setup.getByRole('group',{name:'Chart layout',exact:true});
  await expect(setupLayout.locator('.sliding-selection-highlight')).toBeVisible();

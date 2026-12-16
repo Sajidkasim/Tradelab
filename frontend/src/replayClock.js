@@ -26,11 +26,15 @@ export function clockParts(time,zone){
  const values=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(time).map(x=>[x.type,x.value]));
  return {day:`${values.year}-${values.month}-${values.day}`,time:`${values.hour}:${values.minute}:${values.second}`,minutes:Number(values.hour)*60+Number(values.minute)};
 }
-export function nextSessionCursor(bars,cursor,time,barMs=60000){
- if(!validClockTime(time)||!bars[cursor])return null;
+export function nextSessionCursor(bars,cursor,time,barMs=60000,fromTime){
+ if(!validClockTime(time)||(!bars[cursor]&&fromTime==null))return null;
  const [h,m]=time.split(':').map(Number),target=h*60+m;
- const now=clockParts(bars[cursor].time+barMs,'America/New_York');
+ const now=clockParts(fromTime??(bars[cursor].time+barMs),'America/New_York');
+ let lastMinute=null;
  for(let i=cursor+1;i<bars.length;i++){
+  const minute=Math.floor((bars[i].time+barMs)/60000);
+  if(minute===lastMinute)continue;
+  lastMinute=minute;
   const next=clockParts(bars[i].time+barMs,'America/New_York');
   if(next.day===now.day&&target<=now.minutes)continue;
   if(next.day>=now.day&&next.minutes>=target)return i;

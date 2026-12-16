@@ -44,6 +44,7 @@ class SessionInput(BaseModel):
     day:date
     start_time:str=Field(default='13:30',pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
     one_second:bool=False
+    auto_resolution:bool=False
     instrument:Literal['MNQ','NQ','MES','ES','EURUSD','GBPUSD','XAUUSD']='MNQ'
     comparison_charts:list[Literal['NQ','ES','QQQ','EURUSD','GBPUSD','XAUUSD']]=Field(default_factory=list,max_length=2)
     capital:float=Field(default=50000,gt=0,le=1000000000)
@@ -200,11 +201,16 @@ class ExportInput(BaseModel):
     risk_amount: float | None = Field(default=None, gt=0, le=1_000_000_000, allow_inf_nan=False)
 
 @timed("projection + SL/TP hit checks")
-def projection(record,data):return project(data['markets'][record['root']]['bars'],record['spec'],record['commands'],compact=True)
+def projection(record,data,*,capture=False,through=None):
+    bars=data['markets'][record['root']]['bars']
+    if through is not None:
+        bars=bars[:through+1]
+    return project(bars,record['spec'],record['commands'],compact=True,
+                   checkpoint=record.get('checkpoint'),offset=record.get('bar_offset',0),capture=capture)
 def snapshot(record,plan):return plan['frames'][record['cursor']-record['spec']['start_cursor']]
 def summary(record,plan):
     return {k:record[k] for k in ('id','name','day','instrument','root','capital','cursor','version','created','updated')} | {
-        'equity':snapshot(record,plan)['equity'],'closed':sum(t['exit_cursor']<=record['cursor'] for t in plan['trades']),
+        'equity':snapshot(record,plan)['equity'],'closed':sum(t['exit_cursor']<=record.get('bar_offset',0)+record['cursor'] for t in plan['trades']),
         'clock':record['clock'],'finished':record['cursor']==record['last_cursor']}
 
 def mount(app,config,workspace):
@@ -326,6 +332,40 @@ def mount(app,config,workspace):
             raise HTTPException(404, "No NQ drill is available for this date.")
         return {"day": day, "contract": market["contract"], "bars": market["bars"][:120]}
 
+    @byte_cache(8*1024*1024,entries=32)
+    def indexed_auto_day(day,stamp):
+        # Only execution candles are needed here. Historical chart context
+        # is paged separately, without a year-long index scan per gap date.
+        market=drill_day(day,'NQ')
+        if not market or not market['bars']:
+            raise ValueError('No NQ minute candles on this date.')
+        data={'history_version':2,'markets':{'NQ':market}}
+        return data,sha256(json.dumps(data,separators=(',',':')).encode()).hexdigest()
+
+    def auto_day(day,seconds):
+        index=ROOT/'replay-index.db'
+        if not seconds and config.local and index.is_file():
+            return indexed_auto_day(day,index.stat().st_mtime_ns)
+        if seconds:
+            from .nq_seconds import ARCHIVE, hosted_index
+            path=ARCHIVE/f'{day}.json.gz'
+            identity=('auto',day,path.stat().st_mtime_ns if config.local else hosted_index().get(day))
+            cached=second_price_cache.get(identity)
+            if cached is not None:return cached
+            source=history(day,'NQ',True)
+            second_price_cache.put(identity,source)
+            return source
+        return history(day,'NQ')
+
+    @byte_cache(12*1024*1024,entries=24)
+    def supplemental_minutes(day,signature):
+        from services.replay_chart_history import aggregate,FIELDS
+        data,digest=history(day,'NQ',True)
+        if not config.local and digest!=signature:
+            raise ValueError('One-second chart history changed.')
+        rows=(tuple(bar[field] for field in FIELDS) for bar in data['markets']['NQ']['bars'])
+        return [dict(zip(FIELDS,row)) for row in aggregate(rows,'1')]
+
     def get_record(db,sid):
         value=db.get_setting(_key(sid))
         if not value or value.get('deleted'):raise HTTPException(404,'Session not found.')
@@ -337,12 +377,46 @@ def mount(app,config,workspace):
         return value
     price_cache=ByteCache(12*1024*1024,entries=2)
     second_price_cache=ByteCache(40*1024*1024,entries=1)
+    @lru_cache(maxsize=512)
+    def file_signature(path,stamp):
+        return sha256(path.read_bytes()).hexdigest()
+
+    @lru_cache(maxsize=8192)
+    def indexed_auto_digest(day,stamp):
+        return indexed_auto_day(day,stamp)[1]
+
+    @lru_cache(maxsize=8192)
+    def hosted_minute_digest(day):
+        return archive().execution_digest(day) if day in available_manifest()['days'] else None
+
+    def verify_completed(record):
+        # Verify the immutable sources behind a checkpoint without loading a
+        # growing sequence of past execution windows into memory.
+        from . import nq_seconds
+        for segment in record.get('completed_days',()):
+            day=segment['day']
+            if config.local and not segment['one_second']:
+                index=ROOT/'replay-index.db'
+                signature=indexed_auto_digest(day,index.stat().st_mtime_ns) if index.is_file() else auto_day(day,False)[1]
+            elif config.local:
+                path=nq_seconds.ARCHIVE/f'{day}.json.gz'
+                signature=file_signature(path,path.stat().st_mtime_ns) if path.is_file() else None
+            elif segment['one_second']:
+                signature=nq_seconds.hosted_index().get(day)
+            elif archive():
+                signature=hosted_minute_digest(day)
+            else:
+                signature=available_manifest()['days'].get(day)
+            if signature!=segment['digest']:
+                raise HTTPException(409,'A completed replay date changed. Restore the original archive.')
+
     @timed("read + parse history")
     def checked_data(record):
+        verify_completed(record)
         index=ROOT/'replay-index.db'
         cacheable=not config.local or (index.is_file() and index.stat().st_size>1024)
         stamp=index.stat().st_mtime_ns if index.is_file() else 0
-        identity=(record['day'],record['data_digest'],record.get('extended'),tuple((p['day'],p['digest']) for p in record.get('continuation_days',[])),stamp,COMPACT_WIRE.get())
+        identity=(record.get('auto_resolution',False),record['day'],record['data_digest'],record.get('extended'),tuple((p['day'],p['digest']) for p in record.get('continuation_days',[])),stamp,COMPACT_WIRE.get())
         if record['root'] in spot_replay.SYMBOLS:
             index=spot_path()
             identity=(*identity,record['root'],index.stat().st_mtime_ns if index and index.is_file() else 0)
@@ -350,13 +424,19 @@ def mount(app,config,workspace):
             identity=(*identity,True)
             cache=second_price_cache
             cacheable=not config.local
+            if record.get('auto_resolution'):
+                # auto_day shares the same immutable window with creation and
+                # continuation. Avoid a second copy and a second storage read.
+                cacheable=False
         else:
             cache=price_cache
         cached=cache.get(identity) if cacheable else None
         if cached is not None:return cached
         try:
             old=ROOT/'replay-history'/f"{record['day']}.json"
-            if record.get('one_second'):
+            if record.get('auto_resolution'):
+                data,digest=auto_day(record['day'],record['one_second'])
+            elif record.get('one_second'):
                 data,digest=history(record['day'],'NQ',True)
             elif record['root'] in spot_replay.SYMBOLS:
                 data,digest=history(record['day'],record['root'])
@@ -385,7 +465,24 @@ def mount(app,config,workspace):
         from .replay_index import days
         return days(Path(path))
 
+    def second_dates():
+        from .nq_seconds import available_dates, hosted_index
+        return available_dates() if config.local else hosted_index()
+
+    def minute_dates():
+        if not config.local:return available_manifest()['days']
+        index=ROOT/'replay-index.db'
+        return indexed_dates(str(index),index.stat().st_mtime_ns) if index.is_file() else drill_days()
+
     def next_day(record):
+        if record.get('auto_resolution'):
+            last=date.fromisoformat(record['day'])
+            seconds=second_dates()
+            minutes=minute_dates()
+            for distance in range(1,8):
+                day=date.fromordinal(last.toordinal()+distance).isoformat()
+                if day in seconds or day in minutes:return day
+            return None
         if record.get('one_second'):return None
         if record['spec'].get('close_at_end',True):return None
         last=record.get('continuation_days',[{'day':record['day']}])[-1]['day']
@@ -404,28 +501,33 @@ def mount(app,config,workspace):
         segments = record.get('continuation_days')
         last_data = history(segments[-1]['day'], root)[0] if segments else data
         return last_data['markets'][root]['contract']
+    def validate_response_size(plan):
+        if not COMPACT_WIRE.get() and len(plan['frames'])>20000:
+            raise HTTPException(409,'Refresh this page to load the memory-efficient replay version. Your saved session is unchanged.')
+
     @timed("save session including history read")
     def save(db,record,plan,data=None):
         if data is None:data=checked_data(record)
         record['clock']=data['markets'][record['root']]['bars'][record['cursor']]['time']+(1000 if record.get('one_second') else 60000)
         record['updated']=datetime.now(timezone.utc).isoformat()
         record['summary']=summary(record,plan)
+        if record.get('auto_resolution') and record['summary']['finished'] and next_day(record):
+            record['summary']['finished']=False
         db.set_setting(PREFIX+record['id'],record)
     @byte_cache(16*1024*1024,entries=4)
     def chart_context(day,stamp):
         from .replay_index import four_hour_history
         return four_hour_history(ROOT/'replay-index.db',day)
     def result(record,plan,data=None,include_projection=True):
-        if include_projection and not COMPACT_WIRE.get() and len(plan['frames'])>20000:
-            raise HTTPException(409,'Refresh this page to load the memory-efficient replay version. Your saved session is unchanged.')
+        if include_projection:validate_response_size(plan)
         index=ROOT/'replay-index.db'
-        if data and not record.get('one_second') and not COMPACT_WIRE.get() and config.local and index.is_file():
+        if data and not record.get('auto_resolution') and not record.get('one_second') and not COMPACT_WIRE.get() and config.local and index.is_file():
             context=chart_context(record['day'],index.stat().st_mtime_ns)
             data={**data,'chart_context_version':2,'markets':{root:{**market,**({'four_hour_history_ny':context[root]} if root in context else {})} for root,market in data['markets'].items()}}
-        if data and not record.get('one_second') and not COMPACT_WIRE.get() and not config.local and archive():
+        if data and not record.get('auto_resolution') and not record.get('one_second') and not COMPACT_WIRE.get() and not config.local and archive():
             context=archive().history(record['day'])[0]
             data={**data,'chart_context_version':2 if context.get('ny_four_hour') else 1,'markets':{root:{**market,**({'four_hour_history_ny':context['markets'][root]['four_hour_history_ny']} if context.get('ny_four_hour') else {'four_hour_history':context['markets'][root]['four_hour_history']})} for root,market in data['markets'].items()}}
-        if data and not record.get('one_second') and qqq_path() and record['root'] in ('NQ', 'ES'):
+        if data and not record.get('auto_resolution') and not record.get('one_second') and qqq_path() and record['root'] in ('NQ', 'ES'):
             with spot_replay.connect(qqq_path()) as connection:
                 timeline = data['markets'][record['root']]['bars']
                 rows = connection.execute(
@@ -435,7 +537,10 @@ def mount(app,config,workspace):
                 )
                 bars = [dict(zip(spot_replay.FIELDS, row)) for row in rows]
             data = {**data, 'markets': {**data['markets'], 'QQQ': {'contract': 'QQQ', 'bars': bars}}}
-        safe={k:v for k,v in record.items() if k not in ('data_digest','commands','summary')}
+        if data and record.get('auto_resolution'):
+            market=data['markets']['NQ']
+            data={'markets':{'NQ':{'contract':market['contract'],'bars':market['bars']}}}
+        safe={k:v for k,v in record.items() if k not in ('data_digest','commands','summary','checkpoint','completed_days')}
         safe['next_day']=next_day(record)
         if record['root'] in spot_replay.SYMBOLS:safe['price_source']='Dukascopy bid'
         safe['tick_size']=INSTRUMENTS[record['instrument']].tick_size
@@ -493,15 +598,27 @@ def mount(app,config,workspace):
         local_only()
         try:
             root=_root(payload.instrument)
+            if payload.auto_resolution:
+                from .nq_seconds import replay_available
+                if root!='NQ' or payload.comparison_charts or not replay_available(config,member):
+                    raise ValueError('Automatic resolution requires a single NQ or MNQ chart with seconds access.')
+                day=payload.day.isoformat()
+                payload.one_second=day in second_dates()
+                if not payload.one_second and day not in minute_dates():
+                    raise ValueError('No replay data for this date.')
             if payload.one_second:
                 from .nq_seconds import replay_available
-                if payload.instrument != 'NQ' or payload.comparison_charts:
-                    raise ValueError('Use a single NQ chart for one-second replay.')
+                if root != 'NQ' or payload.comparison_charts:
+                    raise ValueError('Use a single NQ or MNQ chart for one-second replay.')
                 if not replay_available(config, member):
                     raise HTTPException(404, 'NQ one-second replay is unavailable.')
             elif len(payload.start_time) != 5:
                 raise ValueError('Use hours and minutes for one-minute replay.')
-            data,digest=history(payload.day.isoformat(),root,payload.one_second);bars=data['markets'][root]['bars']
+            if payload.auto_resolution:
+                data,digest=auto_day(day,payload.one_second)
+            else:
+                data,digest=history(payload.day.isoformat(),root,payload.one_second)
+            bars=data['markets'][root]['bars']
             if any(symbol not in data['markets'] and not (
                 symbol == 'QQQ' and root in ('NQ', 'ES') and qqq_path()
                 and payload.day.isoformat() in spot_replay.coverage(qqq_path(), 'QQQ')
@@ -510,6 +627,7 @@ def mount(app,config,workspace):
             stamp=int(datetime.fromisoformat(f'{payload.day}T{payload.start_time}+00:00').timestamp()*1000)
             bar_ms=1000 if payload.one_second else 60000
             eligible=[i for i,b in enumerate(bars) if b['time']+bar_ms<=stamp]
+            if not eligible and payload.auto_resolution and bars:eligible=[0]
             if not eligible:raise ValueError('Choose a start time after the first available candle closes, or another date.')
             cursor=eligible[-1]
             if cursor>=len(bars)-1:raise ValueError('Choose an earlier start time; no candles remain to replay.')
@@ -517,16 +635,20 @@ def mount(app,config,workspace):
                 db=database(member);ids=db.get_setting(INDEX,[])
                 if len(ids)>=100:raise ValueError('This Beta supports up to 100 saved sessions.')
                 now=datetime.now(timezone.utc).isoformat()
-                label = f'{root} · 1 sec' if payload.one_second else root
+                label = payload.instrument if payload.auto_resolution else (f'{payload.instrument} · 1 sec' if payload.one_second else root)
                 record={'id':str(uuid4()),'name':payload.name.strip() or f'{label} · {payload.day}', 'day':payload.day.isoformat(),
                         'comparison_charts':payload.comparison_charts,'extended':bool(data.get('history_version')),'instrument':payload.instrument,'root':root,'capital':round(payload.capital,2),'spec':{'capital':round(payload.capital,2),
                         'instrument':payload.instrument,'commission':payload.commission,'slippage':payload.slippage,'start_cursor':cursor,'close_at_end':False},
                         'one_second':payload.one_second,'cursor':cursor,'last_cursor':len(bars)-1,'version':0,'commands':[],'data_digest':digest,'clock':stamp,'created':now,'updated':now}
-                plan=projection(record,data);save(db,record,plan,data)
+                if payload.auto_resolution:
+                    record.update(auto_resolution=True,bar_offset=0,completed_days=[])
+                plan=projection(record,data);validate_response_size(plan);save(db,record,plan,data)
                 db.set_setting(INDEX,ids+[record['id']]);app.state.workspaces.bump(member['key'])
                 layouts=pane_layouts(db,record)
-                if payload.one_second:
-                    layouts['layout']={**layouts['layout'],'timeframe':'1S'}
+                if payload.auto_resolution or payload.one_second:
+                    layouts['layout']={**layouts['layout'],'timeframe':'1S' if payload.one_second else '1'}
+                    if payload.auto_resolution:
+                        layouts['layout']['timeframePreference']='1S'
                 return {**result(record,plan,data),**layouts}
         except ValueError as e:raise HTTPException(422,str(e)) from None
     def remove_records(db,ids):
@@ -632,10 +754,44 @@ def mount(app,config,workspace):
             db=database(member);record=get_record(db,sid)
             if payload.version!=record['version']:raise HTTPException(409,'This session changed in another tab. Reopen it before continuing.')
             valid_cursor(record,payload.cursor);advanced=payload.cursor>record['cursor'];record['cursor']=payload.cursor;record['version']+=1
-            data=checked_data(record);plan=projection(record,data);save(db,record,plan,data);app.state.workspaces.bump(member['key'])
+            data=checked_data(record);plan=projection(record,data,through=payload.cursor if record.get('auto_resolution') else None);save(db,record,plan,data);app.state.workspaces.bump(member['key'])
             if advanced and payload.manual_interaction:
                 compound_edge.replay_interaction(db, sid)
             return {'session':result(record,plan,include_projection=False)['session']}
+    def advance_auto(db,record,data,payload,member):
+        # A committed transition replaces the execution window. Never perform
+        # it during speculative prefetch, or silently skip unplayed bars.
+        if payload.prefetch or payload.cursor!=record['last_cursor']:
+            raise ValueError('Reach the last candle before advancing the replay date.')
+        following=next_day(record)
+        if not following:raise ValueError('No following replay date is available.')
+        seconds=following in second_dates()
+        extra,digest=auto_day(following,seconds)
+        current=data['markets']['NQ']
+        market=extra['markets']['NQ']
+        if not market['bars'] or market['bars'][0]['time']<current['bars'][-1]['time']+(1000 if record['one_second'] else 60000):
+            raise ValueError('The next replay date is empty or overlaps the current date.')
+        checkpoint=projection(record,data,capture=True)['checkpoint']
+        if (checkpoint['position'] or checkpoint['order']) and contract_roll_required('NQ',current['contract'],market['contract']):
+            raise HTTPException(422,detail={
+                'code':'contract_roll','next_day':following,'current_contract':current['contract'],
+                'next_contract':market['contract'],'prefetch_only':False,
+                'message':'Close the position or cancel the pending order before switching contracts.'})
+        record['completed_days'].append({
+            'day':record['day'],'digest':record['data_digest'],'one_second':record['one_second'],
+            'start_cursor':record['spec']['start_cursor'],'commands':record['commands'],
+            'length':len(current['bars']),'contract':current['contract']})
+        record.update(day=following,one_second=seconds,checkpoint=checkpoint,commands=[],
+                      bar_offset=record['bar_offset']+len(current['bars']),cursor=0,
+                      last_cursor=len(market['bars'])-1,data_digest=digest,extended=bool(extra.get('history_version')),
+                      version=record['version']+1)
+        record['spec']['start_cursor']=0
+        plan=projection(record,extra)
+        validate_response_size(plan)
+        save(db,record,plan,extra)
+        app.state.workspaces.bump(member['key'])
+        return result(record,plan,extra)
+
     @app.post('/api/backtesting/sessions/{sid}/continue')
     def continue_session(sid:str,payload:ContinueInput,member=Depends(replay_slot)):
         local_only()
@@ -645,6 +801,8 @@ def mount(app,config,workspace):
                 if payload.version!=record['version']:raise HTTPException(409,'This session changed in another tab. Reopen it before continuing.')
                 valid_cursor(record,payload.cursor)
                 record=deepcopy(record);combined=checked_data(record)
+                if record.get('auto_resolution'):
+                    return advance_auto(db,record,combined,payload,member)
                 state=projection(record,combined)['frames'][payload.cursor-record['spec']['start_cursor']]
                 root = record['root']
                 current_contract = last_contract(record, combined)
@@ -685,10 +843,11 @@ def mount(app,config,workspace):
         try:
             with app.state.workspaces.workspace_lock(member['key']):
                 db=database(member);record=get_record(db,sid);data=checked_data(record)
-                if any(c.get('event_id')==str(payload.event_id) for c in record['commands']):return result(record,projection(record,data))
+                past=record.get('completed_days',[])
+                if any(c.get('event_id')==str(payload.event_id) for segment in [*past,record] for c in segment['commands']):return result(record,projection(record,data))
                 if payload.version!=record['version']:raise HTTPException(409,'This session changed in another tab. Reopen it before continuing.')
                 valid_cursor(record,payload.cursor)
-                if len(record['commands'])>=2000:raise ValueError('This session has reached its practice-action limit.')
+                if len(record['commands'])+sum(len(d['commands']) for d in past)>=2000:raise ValueError('This session has reached its practice-action limit.')
                 command={'at':payload.cursor,'kind':payload.kind,'event_id':str(payload.event_id)}
                 if payload.kind in ('order','amend'):
                     if not payload.order:raise ValueError('Choose an order.')
@@ -700,14 +859,14 @@ def mount(app,config,workspace):
                     following = next_day(record) if payload.cursor == record['last_cursor'] else None
                     root = record['root']
                     if not following or not contract_roll_required(root, last_contract(record, data),
-                                                                  history(following, root)[0]['markets'][root]['contract']):
+                                                                  (auto_day(following,following in second_dates()) if record.get('auto_resolution') else history(following,root))[0]['markets'][root]['contract']):
                         raise ValueError('Closing at the last price is only available on the final candle before a contract change.')
                 if payload.kind == 'close_at_data_end' and (
-                    not record.get('one_second') or payload.cursor != record['last_cursor']
+                    not (record.get('one_second') or record.get('auto_resolution')) or payload.cursor != record['last_cursor'] or next_day(record)
                 ):
-                    raise ValueError('Closing at the last price is only available at the end of one-second replay.')
+                    raise ValueError('Closing at the last price is only available at the end of replay data.')
                 record=deepcopy(record);record['commands'].append(command);record['cursor']=payload.cursor
-                plan=projection(record,data);record['version']+=1;save(db,record,plan,data);app.state.workspaces.bump(member['key'])
+                plan=projection(record,data);validate_response_size(plan);record['version']+=1;save(db,record,plan,data);app.state.workspaces.bump(member['key'])
                 compound_edge.replay_interaction(db, sid)
                 return result(record,plan)
         except ValueError as e:raise HTTPException(422,str(e)) from None
@@ -748,14 +907,14 @@ def mount(app,config,workspace):
         with app.state.workspaces.workspace_lock(member['key']):
             db=database(member);record=get_record(db,sid)
             plan=projection(record,checked_data(record))
-            trade=next((t for t in plan['trades'] if t['entry_cursor']==payload.entry_cursor and t['exit_cursor']<=record['cursor']),None)
+            trade=next((t for t in plan['trades'] if t['entry_cursor']==payload.entry_cursor and t['exit_cursor']<=record.get('bar_offset',0)+record['cursor']),None)
             if not trade:raise HTTPException(422,'Save progress after this trade closes before sending it.')
             result=transfer(db,record,trade,payload.destination,payload.strategy,
                             payload.setup.model_dump() if payload.setup else None, payload.risk_amount)
             app.state.workspaces.bump(member['key']);return result
 
     @app.get('/api/backtesting/sessions/{sid}/chart-history')
-    def chart_history(sid:str,root:Literal['NQ','ES','EURUSD','GBPUSD','XAUUSD','QQQ'],timeframe:str,cursor:int,before:int|None=None,after:int|None=None,limit:int=750,hours:Literal['rth','extended']='extended',member=Depends(workspace)):
+    def chart_history(sid:str,root:Literal['NQ','ES','EURUSD','GBPUSD','XAUUSD','QQQ'],timeframe:str,cursor:int,before:int|None=None,after:int|None=None,limit:int=750,hours:Literal['rth','extended']='extended',member=Depends(replay_slot)):
         local_only()
         if timeframe not in ('1D','1W','1M') and not re.fullmatch(r'(?:[1-9]|[1-5]\d)S', timeframe) and (not timeframe.isdigit() or not 1<=int(timeframe)<=720):raise HTTPException(422,'Unsupported timeframe.')
         if not 1<=limit<=1000:raise HTTPException(422,'Choose a page size between 1 and 1000.')
@@ -764,13 +923,15 @@ def mount(app,config,workspace):
             record=get_record(database(member),sid)
             if not record['spec']['start_cursor']<=cursor<=record['last_cursor']:raise HTTPException(422,'Invalid replay cursor.')
         data=checked_data(record)
-        if root not in data['markets'] and not (root == 'QQQ' and record['root'] in ('NQ', 'ES') and qqq_path()):
+        if (record.get('auto_resolution') and root!='NQ') or root not in data['markets'] and not (root == 'QQQ' and record['root'] in ('NQ', 'ES') and qqq_path()):
             raise HTTPException(422,'This market is not available in the session.')
         cutoff=data['markets'][record['root']]['bars'][cursor]['time']
         edge=min(before if before is not None else cutoff+1,cutoff+1)
         index=ROOT/'replay-index.db'
         try:
-            if record.get('one_second'):
+            if record.get('one_second') or record.get('auto_resolution'):
+                if timeframe.endswith('S') and not record.get('one_second'):
+                    raise ValueError('This date has one-minute data only.')
                 from .nq_seconds import available_dates, chart_window, hosted_index
 
                 def minute_history(before_edge, minute_cutoff, length, after_edge):
@@ -785,9 +946,19 @@ def mount(app,config,workspace):
                 def prior_seconds(day):
                     return history(day,root,True)[0]['markets'][root]['bars']
 
+                def prior_minutes(day):
+                    from .nq_seconds import ARCHIVE
+                    signature=(ARCHIVE/f'{day}.json.gz').stat().st_mtime_ns if config.local else hosted_index()[day]
+                    return supplemental_minutes(day,signature)
+
+                seconds=available_dates() if config.local else tuple(hosted_index())
+                supplemental=()
+                if not timeframe.endswith('S'):
+                    last_minute=max(minute_dates(),default='')
+                    supplemental=[day for day in seconds if last_minute<day<record['day']]
                 return chart_window(data['markets'][root]['bars'], timeframe, edge, cutoff, limit, after,
-                                    minute_history=minute_history, read_day=prior_seconds,
-                                    archive_days=available_dates() if config.local else tuple(hosted_index()))
+                                    minute_history=minute_history, read_day=prior_seconds,archive_days=seconds,
+                                    supplemental_days=supplemental,read_minutes=prior_minutes)
             if timeframe.endswith('S'):
                 raise ValueError('Choose an NQ one-second replay session for this timeframe.')
             if root == 'QQQ':

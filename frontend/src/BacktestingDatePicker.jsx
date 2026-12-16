@@ -10,7 +10,7 @@ function moveMonth(month, offset) {
   return date.toISOString().slice(0, 7);
 }
 
-export default function BacktestingDatePicker({dates, month, setMonth, day, selectDate}) {
+export default function BacktestingDatePicker({dates, secondDates, month, setMonth, day, selectDate}) {
   const inputId = useId();
   const available = useMemo(() => new Set(dates), [dates]);
   const [draft, setDraft] = useState(null);
@@ -84,10 +84,13 @@ export default function BacktestingDatePicker({dates, month, setMonth, day, sele
         const key = `${month}-${String(index + 1).padStart(2, '0')}`;
         const exists = available.has(key);
         const label = utcDay.format(new Date(`${key}T00:00:00Z`));
-        return <button type="button" key={key} disabled={!exists} aria-pressed={day === key}
+        const minuteOnly = exists && secondDates && !secondDates.has(key);
+        return <button type="button" key={key} className={minuteOnly?'bt-minute-date':undefined}
+          title={exists && secondDates ? (minuteOnly?'1 minute and higher':'1 second and higher') : undefined} disabled={!exists} aria-pressed={day === key}
           aria-label={exists ? label : `${label}, no data`} onClick={() => chooseDate(key)}>{index + 1}</button>;
       })}
     </div>
+    {secondDates&&<small>• Minute only · Other available dates include seconds.</small>}
     <small>Greyed-out dates have no replay data for this market.</small>
   </div>;
 }

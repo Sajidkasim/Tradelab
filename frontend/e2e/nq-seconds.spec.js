@@ -8,9 +8,9 @@ test('one-second NQ opens a trading session from the market dropdown', async ({p
   await page.getByRole('button', {name: 'New session', exact: true}).click();
   const setup = page.getByRole('dialog', {name: 'New backtesting session'});
   await setup.getByRole('combobox', {name: 'Trading market'}).click();
-  await setup.getByRole('option', {name: 'NQ · 1 sec'}).click();
+  await setup.getByRole('option', {name: 'NQ · Nasdaq E-mini'}).click();
   await setup.getByLabel('UTC date or month').fill('2025-07');
-  await expect(setup.getByRole('button', {name: '1 July 2025, no data', exact: true})).toBeDisabled();
+  await expect(setup.getByRole('button', {name: '1 July 2025', exact: true})).toHaveClass(/bt-minute-date/);
   await setup.getByLabel('UTC date or month').fill('2025-01');
   await setup.getByRole('button', {name: '6 January 2025', exact: true}).click();
   await setup.getByLabel('Start time (UTC)').fill('13:30:01');
@@ -26,7 +26,7 @@ test('one-second NQ opens a trading session from the market dropdown', async ({p
   await expect(clock).toContainText('08:30:02');
   await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ');
   await page.getByRole('link', {name: 'Back to sessions'}).click();
-  await page.getByRole('article').filter({hasText: 'NQ · 1 sec · 2025-01-06'}).getByRole('button', {name: 'Resume'}).click();
+  await page.getByRole('article').filter({hasText: 'NQ · 2025-01-06'}).getByRole('button', {name: 'Resume'}).click();
   await expect(page.locator('.bt-position-strip')).toContainText('LONG 1 NQ', {timeout: 15000});
   await page.getByRole('group', {name: 'Chart timeframe'}).getByRole('button', {name: '5s', exact: true}).click();
   await expect(page.getByRole('status', {name: 'Chart status'})).toHaveText('Chart ready');
@@ -68,4 +68,45 @@ test('one-second NQ opens a trading session from the market dropdown', async ({p
     expect(result.bars).toHaveLength(5);
     expect(result.bars.at(-1).time).toBeLessThan(midnight);
   }
+});
+
+test('MNQ automatically moves from 15s to 1m and restores 15s after a missing date',async({page})=>{
+  test.skip(!existsSync(new URL('../../data/private/nq-1s/2024-09-17.json.gz',import.meta.url)),
+    'Requires the private NQ second archive.');
+  test.setTimeout(60000);
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('response',response=>{if(response.url().includes('/api/backtesting/')&&response.status()>=400)errors.push(response.url())});
+  await page.goto('http://127.0.0.1:8119/backtesting');
+  await page.getByRole('button',{name:'New session',exact:true}).click();
+  const setup=page.getByRole('dialog',{name:'New backtesting session'});
+  await setup.getByRole('combobox',{name:'Trading market'}).click();
+  await setup.getByRole('option',{name:'MNQ · Nasdaq Micro'}).click();
+  await setup.getByLabel('UTC date or month').fill('2024-09-17');
+  await setup.getByLabel('Start time (UTC)').fill('23:59:00');
+  await setup.getByRole('button',{name:'Open session'}).click();
+  const ready=()=>expect(page.getByRole('status',{name:'Chart status'})).toHaveText('Chart ready',{timeout:15000});
+  await ready();
+  const tf=page.getByRole('group',{name:'Chart timeframe'});
+  await tf.getByRole('button',{name:'15s',exact:true}).click();
+  await ready();
+  await page.getByRole('combobox',{name:'Replay step'}).click();
+  await page.getByRole('option',{name:'1h step',exact:true}).click();
+  const next=page.getByRole('button',{name:'Next candle',exact:true});
+  await next.click();
+  await next.click();
+  await expect(tf.getByRole('button',{name:'1m',exact:true})).toHaveAttribute('aria-pressed','true');
+  await ready();
+  await expect(tf.getByRole('button',{name:'15s',exact:true})).toHaveCount(0);
+  await expect(page.getByLabel('Replay time',{exact:true})).toHaveAttribute('datetime',/^2024-09-18T00:01/);
+  await Promise.all([page.waitForResponse(r=>r.url().endsWith("/layout?pane=primary&defaults=true")),page.getByRole("button",{name:"Save session",exact:true}).click()]);
+  await page.reload();
+  await page.getByRole("combobox",{name:"Replay step"}).click();
+  await page.getByRole("option",{name:"1h step",exact:true}).click();
+  await ready();
+  for(let i=0;i<26 && !await tf.getByRole('button',{name:'15s',exact:true}).count();i++)await next.click();
+  await expect(tf.getByRole('button',{name:'15s',exact:true})).toHaveAttribute('aria-pressed','true');
+  await ready();
+  await expect(page.getByLabel('Replay time',{exact:true})).toHaveAttribute('datetime',/^2024-09-19/);
+  expect(errors).toEqual([]);
 });
