@@ -2,6 +2,7 @@ import React, {memo, useEffect, useId, useRef, useState} from 'react';
 import {api} from './api';
 import {Button, Field, Modal, Select} from './components';
 import {toolNames} from './DrawingFavoritesBar';
+import {setCachedDrawingTemplates} from './DrawingContextMenu';
 import {extractColorOpacity, previewDrawingOnCanvas} from './replayDrawingVisuals';
 
 const endpoint = '/backtesting/drawing-templates';
@@ -32,10 +33,12 @@ function parseEditorAnchors(points, originals) {
   });
 }
 
-export default memo(function DrawingActions({chart, id, onClose, initialTab='Style', initialTemplate=''}) {
+export default memo(function DrawingActions({chart, id, onClose, initialTab='Text', initialTemplate=''}) {
   const initialRef = useRef(null);
   const dirtyRef = useRef(false);
   const committedRef = useRef(false);
+  const textInputRef = useRef(null);
+  const templateInputRef = useRef(null);
   const [editor, setEditor] = useState(() => {
     const drawing = chart.drawings.all().find(item=>item.id===id);
     if (!drawing) return null;
@@ -64,7 +67,10 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
 
   useEffect(()=>{
     const controller = new AbortController();
-    api(endpoint,{signal:controller.signal}).then(setTemplates).catch(failure=>{
+    api(endpoint,{signal:controller.signal}).then(list=>{
+      setCachedDrawingTemplates(list);
+      setTemplates(list);
+    }).catch(failure=>{
       if(!controller.signal.aborted)setError(failure.message);
     });
     return ()=>controller.abort();
@@ -89,6 +95,18 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
       previewDrawingOnCanvas(chart, id, initialRef.current);
     }
   }, [chart, id]);
+
+  useEffect(() => {
+    if (initialTemplate === 'save') {
+      templateInputRef.current?.focus();
+    } else if (initialTab === 'Text') {
+      const el = textInputRef.current;
+      if (el) {
+        el.focus();
+        el.select();
+      }
+    }
+  }, [initialTab, initialTemplate]);
 
   if (!editor) return null;
   const edit = patch=>{dirtyRef.current=true;setEditor(current=>({...current,...patch}))};
@@ -116,7 +134,9 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
       const path=method==='POST'?endpoint:endpoint+'/'+template;
       const body=method==='POST'?{name:name.trim(),type:editor.type,...appearance}:
         method==='PATCH'?{name:name.trim()}:undefined;
-      setTemplates(await api(path,{method,body}));
+      const updated=await api(path,{method,body});
+      setCachedDrawingTemplates(updated);
+      setTemplates(updated);
       setTemplate('');
       setName('');
     } catch(failure){setError(failure.message)}
@@ -181,16 +201,17 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
           <label><input type="checkbox" checked={!!editor.locked} onChange={e=>edit({locked:e.target.checked})}/> Lock drawing</label>
         </>}
         {tab==='Text'&&<>
-          <div className="bt-drawing-fields">
-            <Field label="Text color"><input type="color" value={colorValue(editor.text.color,'#3c5554')} onChange={e=>text({color:e.target.value})}/></Field>
+          <div className="bt-drawing-fields bt-drawing-text-bar">
+            <Field label="Text color" className="bt-drawing-swatch"><input type="color" value={colorValue(editor.text.color,'#3c5554')} onChange={e=>text({color:e.target.value})}/></Field>
             <Select label="Font size" values={choices(fontSizes)} value={editor.text.size||'normal'} onChange={e=>text({size:e.target.value})}/>
             <div className="bt-drawing-format">
               <Button type="button" aria-label="Bold" aria-pressed={!!editor.text.bold} onClick={()=>text({bold:!editor.text.bold})}><b>B</b></Button>
               <Button type="button" aria-label="Italic" aria-pressed={!!editor.text.italic} onClick={()=>text({italic:!editor.text.italic})}><i>I</i></Button>
             </div>
           </div>
-          <Field label="Drawing text"><textarea rows={5} maxLength={500} value={editor.text.value||''} placeholder="Add text" onChange={e=>text({value:e.target.value})} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter')commitAndClose(e)}}/></Field>
-          <div className="bt-drawing-fields">
+          <Field label="Drawing text" className="bt-drawing-textarea-field"><textarea ref={textInputRef} rows={3} maxLength={500} value={editor.text.value||''} placeholder="Add text" onChange={e=>text({value:e.target.value})} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter')commitAndClose(e)}}/></Field>
+          <div className="bt-drawing-fields bt-drawing-align-row">
+            <span className="bt-drawing-align-label" aria-hidden="true">Text alignment</span>
             <Select label="Vertical alignment" values={choices([['top','Top'],['center','Middle'],['bottom','Bottom']])}
               value={editor.type==='box'?editor.text.vAlign||'center':({above:'top',below:'bottom'}[editor.text.side]||'center')}
               onChange={e=>text({vAlign:e.target.value,side:{top:'above',bottom:'below'}[e.target.value]})}/>
@@ -211,7 +232,7 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
           </label>)}</div>}
         </>}
       </div>
-      {(template==='save'||templates.some(item=>item.id===template))&&<div className="bt-drawing-fields bt-template-name"><Field label="Template name"><input maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
+      {(template==='save'||templates.some(item=>item.id===template))&&<div className="bt-drawing-fields bt-template-name"><Field label="Template name"><input ref={templateInputRef} maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
         <Button type="button" busy={busy} disabled={!name.trim()} onClick={()=>changeTemplate(template==='save'?'POST':'PATCH')}>{template==='save'?'Save template':'Rename template'}</Button>
         {template!=='save'&&<Button type="button" disabled={busy} onClick={()=>changeTemplate('DELETE')}>Delete template</Button>}</div>}
       {error&&<p role="alert">{error}</p>}

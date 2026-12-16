@@ -20,11 +20,12 @@ test('drawing settings auto-save on outside click, stay open when dragging out, 
  await chart.click({position:{x:480,y:lineY}});
  await page.getByRole('button',{name:'Select drawings',exact:true}).click();
 
- // Open settings, edit text, and click outside the dialog -> auto-saves without clicking OK.
+ // Open settings: defaults straight to the Text tab (auto-focused) and auto-saves on outside click.
  await chart.dblclick({position:{x:360,y:lineY}});
  const dialog=page.getByRole('dialog',{name:'Line',exact:true});
  await expect(dialog).toBeVisible();
- await dialog.getByRole('tab',{name:'Text'}).click();
+ await expect(dialog.getByRole('tab',{name:'Text'})).toHaveAttribute('aria-selected','true');
+ await expect(dialog.getByLabel('Drawing text',{exact:true})).toBeFocused();
  await dialog.getByLabel('Drawing text',{exact:true}).fill('PDL Auto');
  await page.mouse.click(20,20);
  await expect(dialog).toBeHidden();
@@ -32,7 +33,6 @@ test('drawing settings auto-save on outside click, stay open when dragging out, 
  // Reopen and confirm text persisted, then verify Escape reverts edits.
  await chart.dblclick({position:{x:360,y:lineY}});
  await expect(dialog).toBeVisible();
- await dialog.getByRole('tab',{name:'Text'}).click();
  await expect(dialog.getByLabel('Drawing text',{exact:true})).toHaveValue('PDL Auto');
  await dialog.getByLabel('Drawing text',{exact:true}).fill('Discard Me');
  await page.keyboard.press('Escape');
@@ -41,7 +41,6 @@ test('drawing settings auto-save on outside click, stay open when dragging out, 
  // Reopen: still 'PDL Auto'. Dragging out of the textarea onto the backdrop must NOT close it.
  await chart.dblclick({position:{x:360,y:lineY}});
  await expect(dialog).toBeVisible();
- await dialog.getByRole('tab',{name:'Text'}).click();
  const textarea=dialog.getByLabel('Drawing text',{exact:true});
  await expect(textarea).toHaveValue('PDL Auto');
  await textarea.fill('Drag Safe');
@@ -52,10 +51,24 @@ test('drawing settings auto-save on outside click, stay open when dragging out, 
  await page.mouse.up();
  await expect(dialog).toBeVisible();
 
- // Intentional click outside now saves 'Drag Safe'.
+ // Save as a named template, then click outside to save 'Drag Safe'.
+ await dialog.getByRole('combobox',{name:'Template'}).click();
+ await page.getByRole('option',{name:'Save as…',exact:true}).click();
+ await dialog.getByLabel('Template name').fill('PDH Quick');
+ await dialog.getByRole('button',{name:'Save template',exact:true}).click();
+ await expect(dialog.getByLabel('Template name')).toHaveCount(0);
  await page.mouse.click(20,20);
  await expect(dialog).toBeHidden();
- await chart.dblclick({position:{x:360,y:lineY}});
- await dialog.getByRole('tab',{name:'Text'}).click();
- await expect(dialog.getByLabel('Drawing text',{exact:true})).toHaveValue('Drag Safe');
+
+ // Right-click line -> hover Templates opens the side flyout submenu without clicking!
+ await chart.click({button:'right',position:{x:360,y:lineY}});
+ const menu=page.getByRole('menu',{name:'Drawing actions',exact:true});
+ await expect(menu).toBeVisible();
+ await menu.getByRole('menuitem',{name:'Templates'}).hover();
+ const flyout=page.getByRole('menu',{name:'Templates',exact:true});
+ await expect(flyout).toBeVisible();
+ await expect(flyout.getByRole('menuitem',{name:'PDH Quick',exact:true})).toBeVisible();
+ await flyout.getByRole('menuitem',{name:'PDH Quick',exact:true}).click();
+ await expect(menu).toBeHidden();
+ await expect(flyout).toBeHidden();
 });
