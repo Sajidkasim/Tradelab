@@ -150,6 +150,7 @@ body:has(.backtesting-workspace){overflow:hidden}
 .bt-ticket-line{right:var(--bt-price-gutter,64px)}
 
 .bt-drawing-modal{width:min(510px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto}
+dialog.modal.bt-drawing-modal::backdrop{background:rgba(15,23,42,.08);backdrop-filter:none}
 .bt-drawing-tabs{display:flex;border-bottom:1px solid var(--bt-border);gap:4px;margin-block:12px}
 .bt-drawing-tabs button{flex:1;min-width:0;padding:10px 2px;border:0;border-bottom:2px solid transparent;background:none;color:var(--bt-muted);font:inherit;font-size:clamp(11px,2.5vw,14px);cursor:pointer}
 .bt-drawing-tabs [aria-selected=true]{border-bottom-color:var(--bt-accent);color:var(--bt-ink);font-weight:650}

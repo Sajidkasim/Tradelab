@@ -441,6 +441,26 @@ export function paintCrispHandles(ctx, points, dpr = 1) {
   ctx.restore();
 }
 
+export function previewDrawingOnCanvas(chart, id, patch) {
+  const layer = chart?.renderer?.renderer?.userDrawings;
+  if (!layer || !Array.isArray(layer.drawings)) return false;
+  const target = layer.drawings.find(item => item.id === id);
+  if (!target) return false;
+  if (Array.isArray(patch.anchors)) {
+    target.anchors = patch.anchors.map(p => ({time: p.time, price: p.price}));
+  }
+  if (patch.style) target.style = {...patch.style};
+  if (patch.text !== undefined) target.text = patch.text ? {...patch.text} : undefined;
+  if (patch.locked !== undefined) target.locked = Boolean(patch.locked);
+  if (patch.visible !== undefined) target.visible = patch.visible !== false;
+  if ('showOn' in patch) target.showOn = Array.isArray(patch.showOn) ? [...patch.showOn] : undefined;
+  // Clone the array reference so replayDrawingPerformance's onScreen cache refreshes immediately.
+  layer.drawings = [...layer.drawings];
+  layer.invalidateSlices?.();
+  layer.render?.();
+  return true;
+}
+
 export function installCrispDrawingVisuals(chart) {
   const native = chart?.renderer?.renderer;
   const layer = native?.userDrawings;

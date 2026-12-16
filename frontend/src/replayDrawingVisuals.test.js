@@ -6,6 +6,7 @@ import {
   paintCrispDrawing,
   paintCrispHandles,
   paintDrawingLabel,
+  previewDrawingOnCanvas,
   resolveBoxFill,
   snapStrokeCoord,
 } from './replayDrawingVisuals';
@@ -223,5 +224,48 @@ describe('crisp drawing visuals', () => {
     // Only the left dashed segment [100, 362] draws; tiny 6px right stub is omitted
     expect(moves).toEqual([{op: 'moveTo', x: 100, y: 130}]);
     expect(lines).toEqual([{op: 'lineTo', x: 362, y: 130}]);
+  });
+
+  it('previews drawing edits directly on the canvas layer without mutating undo history or missing onScreen cache', () => {
+    const drawing = {
+      id: 'd1',
+      style: {lineColor: '#000000', lineWidth: 1},
+      text: {value: 'Old'},
+      anchors: [{time: 1000, price: 100}],
+      visible: true,
+      locked: false,
+    };
+    const originalList = [drawing];
+    const layer = {
+      drawings: originalList,
+      invalidateSlices: vi.fn(),
+      render: vi.fn(),
+    };
+    const update = vi.fn();
+    const chart = {
+      drawings: {update},
+      renderer: {renderer: {userDrawings: layer}},
+    };
+
+    const ok = previewDrawingOnCanvas(chart, 'd1', {
+      style: {lineColor: '#2962ff', lineWidth: 2},
+      text: {value: 'PDL'},
+      visible: false,
+      locked: true,
+      showOn: ['15', '60'],
+      anchors: [{time: 2000, price: 105}],
+    });
+
+    expect(ok).toBe(true);
+    expect(update).not.toHaveBeenCalled();
+    expect(layer.drawings).not.toBe(originalList);
+    expect(drawing.style).toEqual({lineColor: '#2962ff', lineWidth: 2});
+    expect(drawing.text).toEqual({value: 'PDL'});
+    expect(drawing.visible).toBe(false);
+    expect(drawing.locked).toBe(true);
+    expect(drawing.showOn).toEqual(['15', '60']);
+    expect(drawing.anchors).toEqual([{time: 2000, price: 105}]);
+    expect(layer.invalidateSlices).toHaveBeenCalledTimes(1);
+    expect(layer.render).toHaveBeenCalledTimes(1);
   });
 });

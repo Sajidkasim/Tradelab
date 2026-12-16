@@ -178,8 +178,9 @@ export function Disclosure({ title, children, open = false }) {
     </details>
   );
 }
-export function Modal({ title, children, onClose, className = "", closable = true }) {
+export function Modal({ title, children, onClose, onBackdropClick, className = "", closable = true }) {
   const ref = useRef();
+  const startedInside = useRef(false);
   const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
@@ -195,8 +196,15 @@ export function Modal({ title, children, onClose, className = "", closable = tru
         e.preventDefault();
         onClose();
       }}
+      onPointerDown={(e) => {
+        startedInside.current = e.target !== ref.current;
+      }}
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        const wasInside = startedInside.current;
+        startedInside.current = false;
+        if (e.target === ref.current && !wasInside) {
+          (onBackdropClick || onClose)();
+        }
       }}
     >
       <div className="modal-header">

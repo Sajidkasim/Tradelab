@@ -1,8 +1,8 @@
-import React, {memo, useEffect, useId, useState} from 'react';
+import React, {memo, useEffect, useId, useRef, useState} from 'react';
 import {api} from './api';
 import {Button, Field, Modal, Select} from './components';
 import {toolNames} from './DrawingFavoritesBar';
-import {extractColorOpacity} from './replayDrawingVisuals';
+import {extractColorOpacity, previewDrawingOnCanvas} from './replayDrawingVisuals';
 
 const endpoint = '/backtesting/drawing-templates';
 const tabs = ['Style', 'Text', 'Coordinates', 'Visibility'];
@@ -22,10 +22,31 @@ function utcInput(time) {
   return new Date(time).toISOString().replace('Z','');
 }
 
+function parseEditorAnchors(points, originals) {
+  return points.map(({time, price}, index) => {
+    const original = originals[index];
+    return {
+      time: time === utcInput(original.time) ? original.time : Date.parse(time + 'Z'),
+      price: price.trim() ? Number(price) : NaN,
+    };
+  });
+}
+
 export default memo(function DrawingActions({chart, id, onClose, initialTab='Style', initialTemplate=''}) {
+  const initialRef = useRef(null);
+  const dirtyRef = useRef(false);
+  const committedRef = useRef(false);
   const [editor, setEditor] = useState(() => {
     const drawing = chart.drawings.all().find(item=>item.id===id);
     if (!drawing) return null;
+    initialRef.current = {
+      style: {...drawing.style},
+      text: drawing.text ? {...drawing.text} : {},
+      anchors: drawing.anchors.map(({time, price}) => ({time, price})),
+      showOn: Array.isArray(drawing.showOn) ? [...drawing.showOn] : undefined,
+      visible: drawing.visible !== false,
+      locked: Boolean(drawing.locked),
+    };
     const initialStyle = {...drawing.style};
     if (drawing.type === 'box' && initialStyle.fillOpacity == null) {
       initialStyle.fillOpacity = extractColorOpacity(initialStyle.fillColor, 0.2);
@@ -49,10 +70,30 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
     return ()=>controller.abort();
   },[]);
 
+  useEffect(()=>{
+    if (!editor || !dirtyRef.current) return;
+    const anchors = parseEditorAnchors(editor.points, editor.anchors);
+    const anchorsValid = anchors.every(point => Number.isFinite(point.time) && Number.isFinite(point.price));
+    previewDrawingOnCanvas(chart, id, {
+      style: editor.style,
+      text: editor.text,
+      anchors: anchorsValid ? anchors : initialRef.current?.anchors,
+      showOn: editor.showOn,
+      visible: editor.visible,
+      locked: editor.locked,
+    });
+  }, [chart, id, editor]);
+
+  useEffect(() => () => {
+    if (dirtyRef.current && !committedRef.current && initialRef.current) {
+      previewDrawingOnCanvas(chart, id, initialRef.current);
+    }
+  }, [chart, id]);
+
   if (!editor) return null;
-  const edit = patch=>setEditor(current=>({...current,...patch}));
-  const style = patch=>setEditor(current=>({...current,style:{...current.style,...patch}}));
-  const text = patch=>setEditor(current=>({...current,text:{...current.text,...patch}}));
+  const edit = patch=>{dirtyRef.current=true;setEditor(current=>({...current,...patch}))};
+  const style = patch=>{dirtyRef.current=true;setEditor(current=>({...current,style:{...current.style,...patch}}))};
+  const text = patch=>{dirtyRef.current=true;setEditor(current=>({...current,text:{...current.text,...patch}}))};
   const appearance = {style:editor.style,text:editor.text};
 
   function chooseTemplate(value) {
@@ -82,26 +123,31 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
     finally{setBusy(false)}
   }
 
-  function apply(event){
-    event.preventDefault();
-    const anchors=editor.points.map(({time,price}, index)=>{
-      const original = editor.anchors[index];
-      return {
-        time: time === utcInput(original.time) ? original.time : Date.parse(time + 'Z'),
-        price: price.trim() ? Number(price) : NaN,
-      };
-    });
+  function commitAndClose(event){
+    event?.preventDefault?.();
+    const anchors = parseEditorAnchors(editor.points, editor.anchors);
     if(anchors.some(point=>!Number.isFinite(point.time)||!Number.isFinite(point.price))){
       setError('Enter a valid UTC time and price for each point.');
       setTab('Coordinates');
       return;
     }
-    chart.drawings.update(id,{...appearance,anchors,showOn:editor.showOn,visible:editor.visible,locked:editor.locked});
+    committedRef.current = true;
+    if (dirtyRef.current) {
+      chart.drawings.update(id,{...appearance,anchors,showOn:editor.showOn,visible:editor.visible,locked:editor.locked});
+    }
     onClose();
   }
 
-  return <Modal title={toolNames[editor.type] || 'Drawing'} className="bt-drawing-modal" onClose={onClose}>
-    <form onSubmit={apply}>
+  function cancelAndClose(){
+    committedRef.current = true;
+    if (dirtyRef.current && initialRef.current) {
+      previewDrawingOnCanvas(chart, id, initialRef.current);
+    }
+    onClose();
+  }
+
+  return <Modal title={toolNames[editor.type] || 'Drawing'} className="bt-drawing-modal" onClose={cancelAndClose} onBackdropClick={commitAndClose}>
+    <form onSubmit={commitAndClose}>
       <div className="bt-drawing-tabs" role="tablist" aria-label="Drawing settings">
         {tabs.map((label,index)=><button key={label} type="button" role="tab" id={tabId+index}
           aria-selected={tab===label} aria-controls={tabId+'panel'} tabIndex={tab===label?0:-1}
@@ -143,7 +189,7 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
               <Button type="button" aria-label="Italic" aria-pressed={!!editor.text.italic} onClick={()=>text({italic:!editor.text.italic})}><i>I</i></Button>
             </div>
           </div>
-          <Field label="Drawing text"><textarea rows={5} maxLength={500} value={editor.text.value||''} placeholder="Add text" onChange={e=>text({value:e.target.value})}/></Field>
+          <Field label="Drawing text"><textarea rows={5} maxLength={500} value={editor.text.value||''} placeholder="Add text" onChange={e=>text({value:e.target.value})} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter')commitAndClose(e)}}/></Field>
           <div className="bt-drawing-fields">
             <Select label="Vertical alignment" values={choices([['top','Top'],['center','Middle'],['bottom','Bottom']])}
               value={editor.type==='box'?editor.text.vAlign||'center':({above:'top',below:'bottom'}[editor.text.side]||'center')}
@@ -180,7 +226,7 @@ export default memo(function DrawingActions({chart, id, onClose, initialTab='Sty
             setError('');
           }else chooseTemplate(e.target.value);
         }}/>
-        <div className="settings-actions"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary">OK</Button></div>
+        <div className="settings-actions"><Button type="button" onClick={cancelAndClose}>Cancel</Button><Button type="submit" variant="primary">OK</Button></div>
       </footer>
     </form>
   </Modal>;
