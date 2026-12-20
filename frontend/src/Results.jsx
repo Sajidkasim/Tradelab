@@ -32,25 +32,8 @@ import {
 } from "./components";
 import { percent, rvalue, money, number, unknown } from "./format";
 
-const initial = {
-  scope: "All",
-  strategy: "All strategies",
-  direction: "Both",
-  level: "Any level",
-  timeframe: "Any timeframe",
-  entry_timeframe: "Any timeframe",
-  target_rr: "Any RR",
-  weekday: "All days",
-  confirmations: [],
-  custom_fields: {},
-  news: "Any news status",
-  condition: "Any condition",
-  window: "All sessions",
-  symbol: "All markets",
-  account_id: null,
-  start: null,
-  end: null,
-};
+import { initialLabFilters as initial, useLabField } from "./LabWorkspace";
+
 const dimensions = [
   { value: "setup_name", label: "Strategy" },
   { value: "edge_level", label: "Key level" },
@@ -81,14 +64,15 @@ export default function Results({
 }) {
   const { clockName } = useJournalClock();
   const isSiteLab = sitePreview();
-  const [setupFilters, setFilters] = useState(initial),
+  const [setupFilters, setFilters] = useLabField("filters", initial),
     [detail, setDetail] = useState(false),
     [comparison, setComparison] = useState("setup_name"),
     [drawerOpen, setDrawerOpen] = useState(false);
   const [breakdownActive, setBreakdownActive] = useState(false);
   const initialCacheKey = `/results:${scope}:${mode}:${detail ? 1 : 0}:${comparison}:${isSiteLab ? 1 : 0}`;
-  const [data, setData] = useState(() => getCached(initialCacheKey)),
-    [busy, setBusy] = useState(() => !getCached(initialCacheKey)),
+  // The route cache contains only unfiltered results. A restored setup needs a fresh query.
+  const [data, setData] = useState(() => setupFilters === initial ? getCached(initialCacheKey) : null),
+    [busy, setBusy] = useState(() => !data),
     [error, setError] = useState("");
   const firstFetch = React.useRef(true);
   const filters = React.useMemo(

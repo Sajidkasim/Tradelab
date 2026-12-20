@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, Brain, ClipboardList, Compass, FlaskConical, Home, Moon, NotebookPen, PlayCircle, Search, Sun,
 } from 'lucide-react';
-import { navigateTo } from './paths';
+import { navigateTo, replayEnabled } from './paths';
 import SlidingSelection from './SlidingSelection';
 
 const COMMANDS = [
@@ -11,7 +11,7 @@ const COMMANDS = [
   { id: 'matrix', label: 'The Matrix', sub: 'Pre-market sizing gate, bias & catalysts', href: '/matrix', icon: Compass, key: 'G M' },
   { id: 'lab', label: 'Strategy Lab', sub: 'Edge analytics, equity curves & trade review', href: '/lab', icon: FlaskConical, key: 'G L' },
   { id: 'mindset', label: 'Mindset & Compound Edge', sub: 'Warm-up drills, breathwork & 365-day streak', href: '/mindset', icon: Brain, key: 'G W' },
-  { id: 'backtesting', label: 'Backtesting Replay', sub: 'Multi-chart deterministic historical replay', href: '/backtesting', icon: PlayCircle, key: 'G B' },
+  { id: 'backtesting', label: 'Backtesting Replay', sub: 'Strategy Lab · Saved sessions and market replay', href: '/backtesting', icon: PlayCircle, key: 'G B' },
   { id: 'learn', label: 'Learn & Bullpen', sub: 'Foundations, resource library & live trading floor', href: '/learn', icon: BookOpen, key: 'G E' },
   { id: 'home', label: 'PrimusTrader Portal', sub: 'Desk overview, session clocks & market briefing', href: '/', icon: Home, key: 'G H' },
 ];
@@ -23,7 +23,7 @@ export default function CommandPalette({ open, onClose, theme, onToggleTheme }) 
 
   const items = useMemo(() => {
     const base = [
-      ...COMMANDS,
+      ...COMMANDS.filter(item => item.id !== 'backtesting' || replayEnabled()),
       ...(onToggleTheme
         ? [{
             id: 'toggle-theme',

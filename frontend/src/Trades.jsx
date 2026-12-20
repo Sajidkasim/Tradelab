@@ -41,6 +41,7 @@ export default function Trades({
   onImport,
   toast,
   scope,
+  onScopeChange,
   riskReview,
   onClearRiskReview,
 }) {
@@ -190,6 +191,19 @@ export default function Trades({
         }
       />
       <div className="trade-review-toolbar">
+        {onScopeChange && !riskReview && (
+          <Segments
+            label="Trade source"
+            sliding="adaptive"
+            values={[
+              { value: "All", label: "All sources" },
+              { value: "Backtesting", label: "Backtest" },
+              { value: "Forward testing", label: "Live" },
+            ]}
+            value={scope}
+            onChange={onScopeChange}
+          />
+        )}
         {riskReview ? <div className="lab-risk-review-scope" role="group" aria-label="Risk review filter">
           <strong>Missing original risk</strong>
           <span>{riskReview.scope === 'Backtesting' ? 'Backtest' : 'Live'} · {riskReview.strategy === 'All strategies' ? 'All setups' : riskReview.strategy}

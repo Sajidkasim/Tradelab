@@ -13,6 +13,7 @@ import { api, setCsrf } from "./api";
 import { getCached, getCachedSession, setCached } from "./routeCache";
 import { Button, Notice, Menu } from "./components";
 import { JournalClock } from "./JournalClock";
+import { LabWorkspaceBar, useLabField } from "./LabWorkspace";
 import Results from "./Results";
 import Trades from "./Trades";
 import {WorkspaceEntrance} from "./PrimusSignIn";
@@ -42,7 +43,7 @@ export default function App() {
     [mode, setMode] = useState(
       () => localStorage.getItem("primus-theme") || "light",
     );
-  const [scope, setScope] = useState("All"),
+  const [scope, setScope] = useLabField("scope", "All"),
     [backup, setBackup] = useState(false),
     [labSettings, setLabSettings] = useState(false),
     [access, setAccess] = useState(false),
@@ -147,7 +148,9 @@ export default function App() {
   }, []);
   const journalReady = Boolean(meta);
   useEffect(() => {
-    if (page === "trades") document.getElementById("trades")?.scrollIntoView();
+    if (page !== "trades") return;
+    if (sitePreview()) window.scrollTo({ top: 0 });
+    else document.getElementById("trades")?.scrollIntoView();
   }, [page, journalReady]);
   function navigate(next, review = null) {
     setRiskReview(review);
@@ -159,7 +162,7 @@ export default function App() {
       journalPages.includes(next) ? `${labHref()}#${section}` : labHref(next),
     );
     requestAnimationFrame(() => {
-      if (journalPages.includes(next))
+      if (!sitePreview() && journalPages.includes(next))
         document.getElementById(section)?.scrollIntoView();
       else window.scrollTo({ top: 0 });
     });
@@ -298,9 +301,16 @@ export default function App() {
                 hidden={!journalPages.includes(page)}
                 className={`journal-page ${sitePreview() ? "pt-lab-page" : ""}`}
               >
+                {sitePreview() ? (
+                  <LabWorkspaceBar
+                    view={page === "trades" ? "trades" : "analytics"}
+                    onSettings={() => setLabSettings(true)}
+                    onNavigate={(view) => navigate(view === "trades" ? "trades" : "results")}
+                  />
+                ) : <>
                 <div className="journal-intro">
                   <div>
-                    <h1>{sitePreview() ? <>Strategy <em>Lab.</em></> : "Strategy Lab"}</h1>
+                    <h1>Strategy Lab</h1>
                   </div>
                 </div>
                 <div className="research-toolbar">
@@ -319,7 +329,8 @@ export default function App() {
                     Go to trades <ArrowDown size={16} aria-hidden="true" />
                   </Button>
                 </div>
-                <section id="results" aria-label="Results">
+                </>}
+                <section id="results" aria-label="Results" hidden={sitePreview() && page === "trades"}>
                   <Results
                     meta={meta}
                     revision={revision}
@@ -338,12 +349,13 @@ export default function App() {
                     tourOpen={tourOpen}
                   />
                 </section>
-                <section id="trades" aria-label="Trades">
+                <section id="trades" aria-label="Trades" hidden={sitePreview() && !tourOpen && page !== "trades"}>
                   <Trades
                     revision={revision}
                     meta={meta}
                     refresh={refresh}
                     scope={scope}
+                    onScopeChange={sitePreview() && !tourOpen ? setScope : undefined}
                     riskReview={riskReview}
                     onClearRiskReview={() => setRiskReview(null)}
                     onImport={() => navigate("import")}
