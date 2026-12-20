@@ -7,7 +7,7 @@ export function journalPage(pathname, hash = "") {
   return relative.split("/")[0] || (hash === "#trades" ? "trades" : "results");
 }
 
-export const SITE_PATHS = ["/", "/signin", "/journal", "/journal/", "/backtesting", "/learn", "/mindset", "/matrix"];
+export const SITE_PATHS = ["/", "/signin", "/journal", "/journal/", "/playbook", "/backtesting", "/learn", "/mindset", "/matrix"];
 const LAB_PAGES = new Set(["", "trades", "journal", "overview", "import", "tools"]);
 
 export function isSitePath(pathname) {
@@ -33,6 +33,7 @@ export function navigateTo(href, { replace = false } = {}) {
   const next = `${url.pathname}${url.search}${url.hash}`;
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (next === current) return;
+  if (!window.dispatchEvent(new CustomEvent('primus:before-navigate', {cancelable:true, detail:{next}}))) return;
   window.history[replace ? "replaceState" : "pushState"]({}, "", next);
   window.dispatchEvent(new Event("primus:navigate"));
   if (!url.hash) {

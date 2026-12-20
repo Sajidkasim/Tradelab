@@ -1,3 +1,4 @@
+import {PlaybookChecks} from './PlaybookChecks';
 import {realisedR} from './journalTradeMetrics';
 import {AccountSelector, tradeAccountIds, tradeMatchesFilter} from './JournalReview';
 import CustomTradeFields from './CustomTradeFields';
@@ -202,6 +203,7 @@ export default function JournalTradeCards({
               disabled={busy || Boolean(trade.lab_trade_id)}
               onChange={(value) => onChange(trade.id, 'custom_fields', value)}/>
           </div>}
+          <PlaybookChecks trade={trade} busy={busy} onChange={onChange}/>
           <label className="pj-field pj-trade-notes">Trade notes<textarea aria-label="Trade notes" rows={2} maxLength={6000} placeholder="Add a note…" value={trade.notes} disabled={busy} onChange={e => onChange(trade.id, 'notes', e.target.value)}/></label>
           <JournalScreenshots images={entry.images.filter(i => i.trade_id === trade.id)} allImages={entry.images} day={entry.day} busy={busy} onUpload={file => onUpload(file, trade.id)} onRemove={onRemoveImage} onView={onView} label={`Upload screenshot for trade ${index + 1}`} canUpload={canUpload}/>
           <div className="pj-trade-actions">

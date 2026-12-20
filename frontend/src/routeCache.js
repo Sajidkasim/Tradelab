@@ -115,6 +115,8 @@ export function prefetchRoute(href, apiFn) {
   if (path === '/lab' || path.startsWith('/lab/')) {
     loadChunk('lab', () => import('./App'));
     if (signedIn && apiFn) warmApi(apiFn, '/metadata');
+  } else if (path === '/playbook') {
+    loadChunk('playbook', () => import('./PlaybookPage'));
   } else if (path === '/journal' || path.startsWith('/journal/')) {
     loadChunk('journal', () => import('./JournalPage'));
     if (signedIn && apiFn) {

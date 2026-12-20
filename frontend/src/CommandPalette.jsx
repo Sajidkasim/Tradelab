@@ -6,6 +6,7 @@ import { navigateTo } from './paths';
 import SlidingSelection from './SlidingSelection';
 
 const COMMANDS = [
+  { id: 'playbook', label: 'Playbook', sub: 'Trading plan, setups, session map & KPIs', href: '/playbook', icon: BookOpen },
   { id: 'journal', label: 'Daily Journal', sub: 'Log trades, prop accounts & session notes', href: '/journal', icon: NotebookPen, key: 'G J' },
   { id: 'matrix', label: 'The Matrix', sub: 'Pre-market sizing gate, bias & catalysts', href: '/matrix', icon: Compass, key: 'G M' },
   { id: 'lab', label: 'Strategy Lab', sub: 'Edge analytics, equity curves & trade review', href: '/lab', icon: FlaskConical, key: 'G L' },

@@ -37,6 +37,7 @@ export function api(path, options = {}) {
 
 function invalidateForMutation(path) {
   const clean = path.split("?")[0];
+  if (clean.startsWith("/personal-playbook")) return;
   if (clean === "/logout" || clean === "/unlock") {
     clearAllCache();
     return;
