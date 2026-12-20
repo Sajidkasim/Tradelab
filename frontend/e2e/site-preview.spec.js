@@ -239,7 +239,7 @@ test('Lab uses the Primus loading logo and exposes its theme button on desktop a
 test('navigation order and Journal account management', async ({page}) => {
   await page.goto(origin + '/journal');
   const nav = page.getByRole('navigation', {name: 'Primus navigation'});
-  await expect(nav.getByRole('link')).toHaveText(['Journal', 'Strategy Lab', 'Playbook', 'Mindset', 'Backtesting', 'Learn', 'The Matrix']);
+  await expect(nav.getByRole('link')).toHaveText(['Journal', 'Strategy Lab', 'Playbook', 'Mindset', 'Learn', 'The Matrix']);
   await expect(nav.getByRole('button', {name: /glossary/i})).toHaveCount(0);
   await page.getByRole('tab', {name: 'Accounts', exact: true}).click();
   await page.getByRole('button', {name: 'Add account', exact: true}).click();
@@ -334,4 +334,84 @@ test('Playbook opens the setup editor and the Journal review on desktop and mobi
   await expect(plan).toBeVisible();
   await plan.fill('Check first obstacle');
   await expect(page.getByRole('button',{name:'Save to Journal',exact:true})).toBeEnabled();
+});
+
+test('Playbook keeps the selected setup in view and carries it into session planning', async ({page}) => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.route('**/api/personal-playbook', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.book.setups = ['Opening range', 'Range rotation', 'Pullback'].map((title, i) => ({
+      id: 'example-' + i, title, trigger: 'Confirmation for ' + title, images: [], checklist: [],
+    }));
+    await route.fulfill({response, json: data});
+  });
+  await page.goto(origin + '/playbook?tab=setups');
+  const sections = page.getByRole('navigation', {name: 'Playbook sections'});
+  const library = page.getByRole('group', {name: 'Setup library'});
+  await library.getByRole('button', {name: /Range rotation/}).click();
+  await expect(page.getByText('Confirmation for Range rotation')).toBeVisible();
+  await page.setViewportSize({width: 390, height: 844});
+  await expect(library).toBeHidden();
+  await expect(page.getByLabel('Selected setup', {exact: true})).toHaveValue('example-1');
+  await page.getByRole('button', {name: 'Next setup'}).click();
+  await expect(page.getByText('Confirmation for Pullback')).toBeInViewport();
+  await sections.getByRole('button', {name: 'Plan a session'}).click();
+  await expect(page.getByRole('combobox', {name: 'Setup', exact: true})).toHaveValue('example-2');
+  await sections.getByRole('button', {name: 'Setups'}).click();
+  await expect(page.getByLabel('Selected setup', {exact: true})).toHaveValue('example-2');
+  await page.setViewportSize({width: 320, height: 720});
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  const tops = await sections.getByRole('button').evaluateAll(buttons =>
+    buttons.map(button => button.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+});
+
+test('Strategy Lab preserves research through replay and opens the right source in the ledger', async ({page}) => {
+  let writes = 0;
+  await page.route('**/api/backtesting/sessions', async route => {
+    if (route.request().method() !== 'GET') {
+      writes++;
+      return route.abort();
+    }
+    const response = await route.fetch();
+    const listing = await response.json();
+    const sample = {day:'2026-01-08', clock:'2026-01-08T14:30:00Z', closed:0, capital:50000, equity:50000};
+    listing.sessions = [
+      {...sample, id:'a', name:'Opening range', instrument:'NQ', finished:false},
+      {...sample, id:'b', name:'Wick flip', instrument:'ES', finished:true},
+    ];
+    await route.fulfill({response, json:listing});
+  });
+  await page.goto(origin + '/lab');
+  const nav = page.getByRole('navigation', {name:'Strategy Lab workspace'});
+  const setup = page.getByRole('combobox',{name:'Setup',exact:true});
+  await setup.click();
+  await page.getByRole('option',{name:'Reversal at key level',exact:true}).click();
+  await page.getByRole('link',{name:'New session',exact:true}).click();
+  const draft = page.getByRole('dialog',{name:'New backtesting session'});
+  await expect(draft.getByLabel('Session name')).toHaveValue('Reversal at key level');
+  await draft.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(nav.getByRole('link',{name:'Backtesting'})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('navigation',{name:'Primus navigation'}).getByRole('link',{name:'Strategy Lab'})).toHaveAttribute('aria-current','page');
+  const library = page.getByRole('region',{name:'Saved backtesting sessions'});
+  await library.getByLabel('Search sessions').fill('NQ');
+  await expect(library.getByRole('article')).toHaveCount(1);
+  await library.getByRole('button',{name:/^Completed/}).click();
+  await expect(library.getByRole('status')).toHaveText('No sessions match this view.');
+  await library.getByRole('button',{name:'Show all sessions'}).click();
+  await expect(library.getByRole('article')).toHaveCount(2);
+  for (const width of [1280,390,320]) {
+    await page.setViewportSize({width,height:844});
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.getByRole('button',{name:'View backtest results'}).click();
+  await expect(setup).toHaveText('Reversal at key level');
+  await expect(page.getByRole('button',{name:'Backtest results',exact:true})).toHaveAttribute('aria-pressed','true');
+  await nav.getByRole('link',{name:'Trades'}).click();
+  await expect(page.getByRole('heading',{name:'Trades',exact:true})).toBeVisible();
+  await page.getByRole('group',{name:'Trade source'}).getByRole('button',{name:'Live',exact:true}).click();
+  await nav.getByRole('link',{name:'Analytics'}).click();
+  await expect(page.getByRole('button',{name:'Live results',exact:true})).toHaveAttribute('aria-pressed','true');
+  expect(writes).toBe(0);
 });

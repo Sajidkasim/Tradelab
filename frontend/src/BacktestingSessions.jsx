@@ -1,5 +1,7 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Play,Plus,ArrowUpRight,FlaskConical,CalendarDays,Trash2,ChevronDown} from 'lucide-react';
+import {LabWorkspaceBar, useReplayContext} from './LabWorkspace';
+import ReplayLibrary from './ReplayLibrary';
+import {ArrowUpRight,ChevronDown} from 'lucide-react';
 import {WorkspaceEntrance} from './PrimusSignIn';
 import {api,setCsrf} from './api';
 import {getCached,getCachedSession,setCached} from './routeCache';
@@ -18,8 +20,6 @@ import {prepareReplayCharts} from './prepareReplayCharts';
 import './backtesting.css';
 import {changePane,toggleIntervalSync} from './replayPreferences';
 import {broadcastSharedDrawings,mergeSharedDrawings} from './replayDrawingSync';
-const cash=value=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(value);
-const clock=value=>new Date(value).toLocaleTimeString('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit'});
 
 const layoutChoices = [
  {count:1,label:'Single'},
@@ -260,7 +260,27 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
   const comparison_charts=compareMarkets?markets.slice(0,paneCount-1):[];
   if(comparison_charts.some(symbol=>!comparisonMarkets.includes(symbol))){setError('Choose comparison markets available for this date.');return}
   const ticket=++openingTicket.current;setOpeningStage('Creating replay session…');setBusy(true);setError('');try{const data=await api('/backtesting/sessions',{method:'POST',body:{...values,start_time:oneSecond?values.start_time:values.start_time.slice(0,5),auto_resolution:Boolean(secondDates),pane_count:paneCount,comparison_charts,capital:Number(form.capital),commission:Number(form.commission),slippage:Number(form.slippage)}});await opened(data,ticket);setForm(null)}catch(e){setError(e.message)}finally{setBusy(false)}}
- async function newSession(){setError('');setBusy(true);try{const fresh=await api('/backtesting/sessions');setListing(fresh);const {dates}=replayCalendar(fresh.history,'NQ');const day=dates.includes(fresh.history.sample_day)?fresh.history.sample_day:dates.at(-1)||'';setCalendarMonth(day.slice(0,7));setForm({name:'',day,start_time:'13:30',instrument:'NQ',capital:50000,paneCount:1,comparison_charts:['ES','NQ'],commission:fresh.history.instruments.find(x=>x.symbol==='NQ')?.commission??0.5,slippage:0})}catch(e){setError(e.message)}finally{setBusy(false)}}
+ const {setup,review}=useReplayContext();
+ function prepareSession(fresh){
+  const {dates}=replayCalendar(fresh.history,'NQ');const day=dates.includes(fresh.history.sample_day)?fresh.history.sample_day:dates.at(-1)||'';setCalendarMonth(day.slice(0,7));setForm({name:setup.slice(0,80),day,start_time:'13:30',instrument:'NQ',capital:50000,paneCount:1,comparison_charts:['ES','NQ'],commission:fresh.history.instruments.find(x=>x.symbol==='NQ')?.commission??0.5,slippage:0})
+ }
+ async function newSession(){
+  setError('');setBusy(true);
+  try{
+   const fresh=await api('/backtesting/sessions');
+   setListing(fresh);
+   prepareSession(fresh);
+  }catch(e){setError(e.message)}finally{setBusy(false)}
+ }
+ useEffect(()=>{
+  const params=new URLSearchParams(location.search);
+  if(!identity?.authenticated||!listing||params.has('session')||params.get('new')!=='1')return;
+  history.replaceState({},'','/backtesting');
+  prepareSession(listing);
+ },[identity?.authenticated,listing]);
+ useEffect(()=>{
+  document.title=active?'Market replay — Strategy Lab':'Backtesting — Strategy Lab';
+ },[Boolean(active)]);
  function change(field,value){setForm(f=>({...f,[field]:value}))}
  const primaryMarket=primaryReplayMarket(form?.instrument);
  const comparisonMarkets=['NQ','ES'].includes(primaryMarket)
@@ -312,17 +332,11 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
     disabled={busy||(!dataEnd&&cursor===active.session.last_cursor&&!active.session.next_day&&!closeFrame.position.partial_target)} onClose={()=>setCloseTicket(false)} onAction={action}/>}</>;
  }
 
- return <div className="pt-site bt-session-site"><PrimusHeader active="backtesting"/><main className="pt-wrap bt-sessions-page">
-  <header className="bt-sessions-heading">
-    <div>
-      <span className="pt-overline">PRIMUS / BACKTESTING</span>
-      <h1>Your practice desk.</h1>
-      <p>Replay a trading day and test your setups with a practice balance.</p>
-    </div>
-    <Button variant="primary" className="bt-new-session" disabled={!listing||busy} onClick={newSession}><Plus size={17}/>New session</Button>
-  </header>
+ return <div className="pt-site bt-session-site"><PrimusHeader active="lab"/><main className="pt-wrap bt-sessions-page lab-replay-page">
+  <LabWorkspaceBar view="backtesting" onNewSession={newSession} disabled={!listing||busy}/>
   {error&&!form&&<Notice error>{error} <Button onClick={()=>{setError('');setRetryOpening(n=>n+1)}}>Retry loading</Button></Notice>}
-  {!listing?<p role="status">Loading your sessions…</p>:listing.sessions.length===0?<div className="bt-session-empty"><FlaskConical size={32}/><h2>Your first session starts here.</h2><p>Choose a market and date to start replaying.</p></div>:<section className="bt-saved-sessions" aria-label="Saved backtesting sessions"><h2>Recent sessions <span>{listing.sessions.length}</span></h2>{listing.sessions.map(item=>{const delta=(item.equity??item.capital)-item.capital;const pct=item.capital>0?(delta/item.capital)*100:0;const dir=delta>0.01?'is-up':delta<-0.01?'is-down':'is-flat';return <article className="bt-session-card" key={item.id}><input type="checkbox" aria-label={`Select ${item.name}`} checked={selectedSessions.includes(item.id)} onChange={e=>setSelectedSessions(ids=>e.target.checked?[...ids,item.id]:ids.filter(id=>id!==item.id))}/><div className="bt-session-symbol">{item.instrument}</div><div className="bt-session-info"><h3>{item.name}</h3><p><CalendarDays size={13}/>{item.day} · {clock(item.clock)} UTC · {item.finished?'Completed':'In progress'}</p><small>{item.closed} closed trades · Start {cash(item.capital)}</small></div><div className="bt-session-perf"><strong>{cash(item.equity)}</strong><span className={`bt-session-pnl ${dir}`}>{delta>0?'+':''}{cash(delta)} ({pct>=0?'+':''}{pct.toFixed(1)}%)</span></div><Button disabled={busy} onClick={()=>resume(item.id)}><Play size={15}/>{item.finished?'View':'Resume'}</Button><Button disabled={busy} aria-label={`Delete ${item.name}`} onClick={()=>confirmDelete([item])}><Trash2 size={16}/></Button></article>})}</section>}
+  {!listing?<p role="status">Loading your sessions…</p>:<ReplayLibrary
+   sessions={listing.sessions} {...{setup,review,busy,resume,confirmDelete,selectedSessions,setSelectedSessions}}/>}
   {listing && selectedSessions.length > 0 && <div className="bt-bulk-actions" role="group" aria-label="Session selection actions">
     <strong>{selectedSessions.length} selected</strong>
     <Button onClick={()=>setSelectedSessions([])} disabled={busy}>Clear selection</Button>

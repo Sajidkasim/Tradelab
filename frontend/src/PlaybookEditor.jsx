@@ -27,7 +27,7 @@ export const setupFields = {
 };
 
 const fields = {
-  hero: { title: "Core thesis / headline", body: "Trading manifesto & non-negotiable stance" },
+  hero: { title: "Headline", body: "What you want to remember before each session" },
   plan: { title: "Title", body: "Notes" },
   prompts: { title: "Prompt", body: "Reminder" },
   windows: {
@@ -76,7 +76,7 @@ const shapes = {
 };
 
 const titles = {
-  hero: "trading manifesto",
+  hero: "playbook cover",
   plan: "plan card",
   prompts: "session prompt",
   windows: "time window",
@@ -161,8 +161,8 @@ export function Edit({ group, item }) {
 }
 
 export function MoveButtons({ group, id, index, total }) {
-  const { reorder, busy } = useBook();
-  if (total <= 1) return null;
+  const { reorder, busy, organising } = useBook();
+  if (!organising || total <= 1) return null;
   return (
     <span className="pb-move-group">
       <button
@@ -405,6 +405,12 @@ export function Editor({ group, item, initial, close }) {
           </button>
         </header>
         <div className="pb-fields">
+          {hero && book.plan.length > 0 && (
+            <p>
+              Leave both fields empty to show the first card in My process. A custom cover stays
+              separate from your cards.
+            </p>
+          )}
           {goals && (
             <p>
               Set a percentage target for each execution check. Leave a field blank to track it

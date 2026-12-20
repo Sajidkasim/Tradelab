@@ -5,7 +5,7 @@ import LabMonteCarlo from "./LabMonteCarlo";
 import ReturnDistributionChart from "./components/ReturnDistributionChart";
 import { Button, Select } from "./components";
 import { money, number, percent, rvalue } from "./format";
-import { navigateTo } from "./paths";
+import { navigateTo, replayEnabled } from "./paths";
 import "./lab-results-desk.css";
 
 const sourceName = (source) => source === "Backtesting" ? "Backtest" : "Live";
@@ -146,7 +146,7 @@ export default function LabResultsDesk({
     <LabEquityChart
       scope={scope} samples={available} palette={palette} mode={mode} busy={busy}
       clockName={clockName} onTrades={onTrades} onImport={onImport}
-      onReplay={() => navigateTo("/backtesting")}
+      onReplay={replayEnabled() ? () => navigateTo("/backtesting") : undefined}
       action={<Button className="lab-advanced-toggle" onClick={onToggleDetail} aria-expanded={detail}
         aria-controls={detail ? "lab-breakdown" : undefined}>
         {detail ? "Hide advanced metrics" : "Advanced metrics"} <ArrowUpRight size={14} aria-hidden="true"/>

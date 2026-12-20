@@ -7,6 +7,12 @@ export function journalPage(pathname, hash = "") {
   return relative.split("/")[0] || (hash === "#trades" ? "trades" : "results");
 }
 
+export function replayEnabled() {
+  return typeof document !== "undefined" && Boolean(
+    document.querySelector('meta[name="primus-site-preview"][content="true"], meta[name="primus-replay-enabled"][content="true"]')
+  );
+}
+
 export const SITE_PATHS = ["/", "/signin", "/journal", "/journal/", "/playbook", "/backtesting", "/learn", "/mindset", "/matrix"];
 const LAB_PAGES = new Set(["", "trades", "journal", "overview", "import", "tools"]);
 

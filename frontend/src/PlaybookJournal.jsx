@@ -2,6 +2,10 @@ import React, { useEffect, useState, useRef, useCallback } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
+  ArrowDown,
+  BookOpen,
+  Calculator,
+  Timer,
   Check,
   Compass,
   Gauge,
@@ -15,6 +19,7 @@ import {
 import { api } from "./api";
 import { getCached, setCached } from "./routeCache";
 import { money } from "./format";
+import { jumpTo } from "./PlaybookNavigation";
 import SlidingSelection from "./SlidingSelection";
 import { useBook, Edit, Heading, metrics } from "./PlaybookEditor";
 import {
@@ -166,7 +171,7 @@ function Gap({ append }) {
   }
 
   return (
-    <details className="pb-card pb-gap">
+    <details className="pb-card pb-gap" id="pb-gap" tabIndex={-1}>
       <summary>Opening gap calculator</summary>
       <p>Instant quarter levels from regular-session close to today’s open.</p>
       <div className="pb-chip-row" aria-label="Quick instrument choices">
@@ -214,9 +219,7 @@ function Gap({ append }) {
           />
         </label>
       </div>
-      {invalid && (
-        <p role="alert">Use positive prices with up to eight decimal places.</p>
-      )}
+      {invalid && <p role="alert">Use positive prices with up to eight decimal places.</p>}
       {computed && (
         <div className="pb-gap-result">
           <div className="pb-row">
@@ -394,7 +397,7 @@ export function Session({ map }) {
 
   return (
     <>
-      <div className="pb-row">
+      <div className="pb-row pb-session-head">
         <h2>Plan a session</h2>
         <label>
           Journal date
@@ -411,7 +414,7 @@ export function Session({ map }) {
         <div className="pb-stack">
           {row ? (
             <>
-              <section className="pb-card pb-stack">
+              <section className="pb-card pb-stack pb-planner">
                 <div className="pb-row">
                   <h3>Session plan</h3>
                   <a
@@ -426,11 +429,26 @@ export function Session({ map }) {
                       : "Open Journal ↗"}
                   </a>
                 </div>
-                <p>
-                  Synced with your Journal plan for {day}. Auto-saves after you pause, or click Save anytime.
-                </p>
+                <div className="pb-links">
+                  <button type="button" onClick={() => jumpTo("pb-notes")}>
+                    <BookOpen size={14} />
+                    Notes
+                  </button>
+                  <button type="button" onClick={() => jumpTo("pb-prompts")}>
+                    <ListChecks size={15} />
+                    Prompts
+                  </button>
+                  <button type="button" onClick={() => jumpTo("pb-gap")}>
+                    <Calculator size={14} />
+                    Gap calculator
+                  </button>
+                  <button type="button" onClick={() => jumpTo("pb-map")}>
+                    <Timer size={15} />
+                    Session map
+                  </button>
+                </div>
                 <fieldset disabled={busy} className="pb-stack">
-                  <div className="pb-grid">
+                  <div className="pb-grid pb-plan-selects">
                     <SetupPicker planning />
                     <label>
                       Market condition
@@ -511,18 +529,21 @@ export function Session({ map }) {
                     </div>
                   )}
                   <label>
-                    Journal plan
+                    <span className="pb-row">
+                      Journal plan <small>Auto-saves to Journal after a pause</small>
+                    </span>
                     <textarea
+                      id="pb-notes"
                       aria-label="Journal plan"
                       ref={area}
                       maxLength={12000}
-                      rows={14}
+                      rows={9}
                       value={text}
                       placeholder="What do I need to see today?"
                       onChange={(e) => update(e.target.value)}
                     />
                   </label>
-                  <div className="pb-row">
+                  <div className="pb-row pb-save-row">
                     <small>
                       {text.length.toLocaleString()} / 12,000
                       {autoSaving
@@ -594,11 +615,9 @@ export function Session({ map }) {
         </div>
         <div className="pb-stack">
           {map}
-          <aside className="pb-card pb-index">
+          <aside className="pb-card pb-index" id="pb-prompts" tabIndex={-1}>
             <Heading title="Prompts" group="prompts" />
-            {!book.prompts.length && (
-              <p>Build a reusable checklist for your daily plan.</p>
-            )}
+            {!book.prompts.length && <p>Build a reusable checklist for your daily plan.</p>}
             {book.prompts.map((p) => {
               const already = promptPresent(text, p.title);
               return (
@@ -633,7 +652,7 @@ export function Session({ map }) {
 
 function barTone(pct, target) {
   if (pct === null) return "";
-  if (target == null) return pct >= 75 ? "is-met" : pct >= 50 ? "is-near" : "is-below";
+  if (target == null) return "is-unscored";
   if (pct >= target) return "is-met";
   if (pct >= target - 15) return "is-near";
   return "is-below";
@@ -650,10 +669,10 @@ function DisciplineMoneyPanel({ impact, ruleCost, labelMap }) {
   if (!hasAny) return null;
 
   return (
-    <section className="pb-stack" aria-label="Discipline impact on performance">
+    <section className="pb-stack pb-discipline" aria-label="Discipline impact on performance">
       <div className="pb-row">
-        <h2>Cost of breaking rules</h2>
-        <small>Live Journal trades · Disciplined (all core checks met, zero missed) vs Rule-break</small>
+        <h2>Results by rule adherence</h2>
+        <small>Journal trades grouped by the checks you recorded</small>
       </div>
       <div className="pb-impact-grid">
         <article className="pb-card pb-impact-card is-disciplined">
@@ -736,12 +755,17 @@ function SetupScorecard({ scorecard, setups, activeSetup, onSelect, labelMap }) 
   if (!scorecard?.length) return null;
   const titleOf = (id) => setups.find((s) => s.id === id)?.title || "Previous setup";
   return (
-    <section className="pb-card pb-scorecard" aria-label="Performance by Playbook setup">
+    <section
+      id="pb-scorecard"
+      tabIndex={-1}
+      className="pb-card pb-scorecard"
+      aria-label="Performance by Playbook setup"
+    >
       <div className="pb-row">
         <h3>Setup scorecard</h3>
         <small>Click a setup to filter KPIs &amp; trades</small>
       </div>
-      <div className="pb-table-wrap">
+      <div className="pb-table-wrap" tabIndex={0} role="region" aria-label="Setup scorecard table">
         <table className="pb-table">
           <thead>
             <tr>
@@ -767,6 +791,7 @@ function SetupScorecard({ scorecard, setups, activeSetup, onSelect, labelMap }) 
                     <button
                       type="button"
                       className="pb-table-link"
+                      aria-pressed={selected}
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelect(selected ? "" : row.id);
@@ -850,16 +875,14 @@ export function Review() {
     const nextExample = (prefix + `[${lesson.day}] ` + lesson.text).slice(0, 4000);
     await save({
       ...book,
-      setups: book.setups.map((s) =>
-        s.id === target.id ? { ...s, example: nextExample } : s,
-      ),
+      setups: book.setups.map((s) => (s.id === target.id ? { ...s, example: nextExample } : s)),
     });
   }
 
   return (
     <>
-      <section className="pb-stack">
-        <div className="pb-row">
+      <section className="pb-stack pb-analysis">
+        <div className="pb-row pb-analysis-head">
           <h2>Execution KPIs</h2>
           <div className="pb-row">
             <button
@@ -910,16 +933,34 @@ export function Review() {
           </label>
           <SetupPicker />
         </div>
-        <p>
-          {start} → {end} · {data?.trades.length ?? "…"} live Journal trades (including broker replays). Backtests excluded.
-        </p>
+        <div className="pb-row pb-review-range">
+          <small>
+            {start} → {end} · {data?.trades.length ?? "…"} live Journal trades, including broker
+            replays. Backtests excluded.
+          </small>
+          {data && !error && (
+            <div className="pb-links">
+              {Boolean(data.setup_scorecard?.length) && (
+                <button type="button" onClick={() => jumpTo("pb-scorecard")}>
+                  Scorecard <ArrowDown size={13} />
+                </button>
+              )}
+              <button type="button" onClick={() => jumpTo("pb-lessons")}>
+                Lessons <ArrowDown size={13} />
+              </button>
+              <button type="button" onClick={() => jumpTo("pb-trades")}>
+                Trades <ArrowDown size={13} />
+              </button>
+            </div>
+          )}
+        </div>
         {error ? (
           <p role="alert">{error}</p>
         ) : !data ? (
           <p>Reading Journal…</p>
         ) : (
           <>
-            <div className="pb-kpis">
+            <div className="pb-kpis" aria-label="Execution checks">
               {Object.entries(metrics).map(([key, label]) => {
                 const stat = data.metrics[key];
                 const prev = data.previous_metrics?.[key];
@@ -948,8 +989,7 @@ export function Review() {
                       )}
                     </div>
                     <small>
-                      {stat.yes} / {stat.answered}{" "}
-                      {key === "plan_followed" ? "days" : "trades"} ·{" "}
+                      {stat.yes} / {stat.answered} {key === "plan_followed" ? "days" : "trades"} ·{" "}
                       {stat.eligible - stat.answered} missing
                     </small>
                     <small>
@@ -1028,7 +1068,7 @@ export function Review() {
             />
 
             <div className="pb-split">
-              <section className="pb-stack">
+              <section className="pb-stack" id="pb-lessons" tabIndex={-1}>
                 <div className="pb-row">
                   <h2>Journal lessons</h2>
                   <input
@@ -1107,11 +1147,9 @@ export function Review() {
                   </button>
                 )}
               </section>
-              <section className="pb-card pb-index">
+              <section className="pb-card pb-index" id="pb-trades" tabIndex={-1}>
                 <h2>Trade reviews</h2>
-                {!data.trades.length && (
-                  <p>No Journal trades for this selection.</p>
-                )}
+                {!data.trades.length && <p>No Journal trades for this selection.</p>}
                 {data.trades.slice(0, limit).map((t) => {
                   const missedLabels = [
                     ...Object.entries(metrics)

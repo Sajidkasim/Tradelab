@@ -1,22 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
-  ArrowUpRight,
   BookOpen,
-  CalendarDays,
-  ChartNoAxesCombined,
   Check,
+  Target,
   Clock3,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileText,
-  Files,
+  Flag,
   ImagePlus,
-  Lightbulb,
   Link2,
-  LockKeyhole,
   PenLine,
   Save,
-  Sparkles,
+  ScanLine,
+  Search,
+  ShieldX,
   Trash2,
   Upload,
   X,
@@ -25,6 +25,7 @@ import { api } from "./api";
 import { getCached, setCached } from "./routeCache";
 import { money } from "./format";
 import SlidingSelection from "./SlidingSelection";
+import { PlanCover, PlaybookHeader, jumpTo, tabs } from "./PlaybookNavigation";
 import { WorkspacePage, SignInPanel, useIdentity } from "./WorkspacePages";
 import {
   PlaybookContext,
@@ -45,17 +46,8 @@ import {
   moveCard,
   sequence,
   activeSessionWindow,
-  STARTER_BOOK,
   playbookToMarkdown,
 } from "./playbook";
-
-const tabs = {
-  plan: ["Trading plan", BookOpen],
-  setups: ["Setups", Files],
-  session: ["Plan a session", CalendarDays],
-  review: ["KPIs & lessons", ChartNoAxesCombined],
-  research: ["Research notes", Lightbulb],
-};
 
 const shapes = {
   "wide-trend": "1,59 17,43 31,54 55,32 69,42 86,23 103,36 124,17 146,25 173,4",
@@ -97,17 +89,17 @@ function SessionMap() {
   const status = activeSessionWindow(book.windows, now);
 
   return (
-    <aside className="pb-card pb-map">
+    <aside className="pb-card pb-map" id="pb-map" tabIndex={-1}>
       <div className="pb-row">
         <h2>Session map</h2>
         <Add group="windows" label="Window" />
       </div>
       <div className="pb-clock-bar" aria-label="Session clocks">
         <span>
-          <Clock3 size={12} aria-hidden="true" /> NY <b>{nyClock}</b>
+          <Clock3 size={14} aria-hidden="true" /> New York <b>{nyClock}</b>
         </span>
         <span>
-          UK <b>{ukClock}</b>
+          London <b>{ukClock}</b>
         </span>
       </div>
       {!book.windows.length && (
@@ -123,7 +115,7 @@ function SessionMap() {
                 <strong>{w.time}</strong>
                 {isLive && (
                   <span className="pb-live-pill">
-                    <i aria-hidden="true" /> LIVE · {formatCountdown(status.minutesLeft)} left
+                    <i aria-hidden="true" /> Now · {formatCountdown(status.minutesLeft)} left
                   </span>
                 )}
                 {isNext && (
@@ -184,7 +176,7 @@ function InlineRulesCard() {
   }
 
   return (
-    <article className="pb-card pb-rules-card">
+    <article className="pb-card pb-rules-card" id="pb-rules" tabIndex={-1}>
       <div className="pb-row">
         <h3>Trading rules</h3>
         <div className="pb-row">
@@ -252,78 +244,18 @@ function InlineRulesCard() {
 }
 
 function Plan() {
-  const { book, go, edit, save, busy } = useBook();
-  const isCompletelyEmpty =
-    !book.hero?.title &&
-    !book.hero?.body &&
-    !book.plan.length &&
-    !book.setups.length &&
-    !book.windows.length &&
-    !book.regimes.length;
-
+  const { book } = useBook();
   return (
     <>
-      <div className="pb-split">
+      <div className="pb-split pb-overview">
         <div className="pb-stack">
-          <article className="pb-cover">
-            <div className="pb-row">
-              <span className="pb-eyebrow">North Star · Trading Plan</span>
-              <Edit group="hero" item={book.hero} />
-            </div>
-            <h2>{book.hero?.title || "Define your trading edge"}</h2>
-            <p>
-              {book.hero?.body ||
-                "Write the core thesis you return to before every session — what you wait for, how you protect capital, and what keeps you out of noise."}
-            </p>
-            <div className="pb-cover-actions">
-              {isCompletelyEmpty ? (
-                <>
-                  <button
-                    type="button"
-                    className="pb-btn"
-                    disabled={busy}
-                    onClick={() => save(STARTER_BOOK)}
-                  >
-                    <Sparkles size={15} /> Load Futures / NQ starter template
-                  </button>
-                  <button
-                    type="button"
-                    className="pb-btn pb-cover-ghost"
-                    onClick={() => edit("hero", book.hero)}
-                  >
-                    Write from scratch
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="pb-btn"
-                    onClick={() => go("setups")}
-                  >
-                    View setups <ArrowRight size={15} />
-                  </button>
-                  {!book.hero?.title && (
-                    <button
-                      type="button"
-                      className="pb-btn pb-cover-ghost"
-                      onClick={() => edit("hero", book.hero)}
-                    >
-                      Set manifesto
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          </article>
-          <div className="pb-card pb-index">
+          <PlanCover />
+          <div className="pb-card pb-index pb-process" id="pb-process" tabIndex={-1}>
             <div className="pb-row">
               <h2>My process</h2>
               <Add group="plan" label="Card" />
             </div>
-            {!book.plan.length && (
-              <p>Add a card for each part of your decision process.</p>
-            )}
+            {!book.plan.length && <p>Add a card for each part of your decision process.</p>}
             {book.plan.map((item, i) => (
               <div className="pb-line" key={item.id}>
                 <details>
@@ -346,7 +278,7 @@ function Plan() {
           <InlineRulesCard />
         </div>
       </div>
-      <section>
+      <section className="pb-regimes" id="pb-regimes" tabIndex={-1}>
         <Heading title="Market conditions" group="regimes" />
         <div className="pb-grid">
           {book.regimes.map((r, i) => (
@@ -360,7 +292,8 @@ function Plan() {
               </div>
               {shapes[r.shape] && (
                 <svg
-                  viewBox="0 0 176 64"
+                  className="pb-curve"
+                  viewBox="-3 -2 182 70"
                   aria-label={r.title + " illustration"}
                   role="img"
                 >
@@ -370,13 +303,32 @@ function Plan() {
                     strokeDasharray="2 4"
                     opacity=".23"
                   />
-                  <polyline
-                    points={shapes[r.shape]}
-                    stroke={r.shape.includes("chop") ? "var(--primus-warn)" : "var(--primus-pos)"}
-                    strokeWidth="2.8"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
+                  <g color={r.shape.includes("chop") ? "var(--primus-warn)" : "var(--primus-pos)"}>
+                    <defs>
+                      <linearGradient id={"pb-fill-" + r.id} x2="0" y2="1">
+                        <stop stopColor="currentColor" stopOpacity=".22" />
+                        <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <polygon
+                      points={"1,66 " + shapes[r.shape] + " 173,66"}
+                      fill={"url(#pb-fill-" + r.id + ")"}
+                    />
+                    <polyline
+                      pathLength="1"
+                      points={shapes[r.shape]}
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinejoin="round"
+                      fill="none"
+                    />
+                    <circle
+                      cx="173"
+                      cy={shapes[r.shape].split(",").at(-1)}
+                      r="3.5"
+                      fill="currentColor"
+                    />
+                  </g>
                 </svg>
               )}
               <p>{r.body}</p>
@@ -389,7 +341,7 @@ function Plan() {
           </p>
         )}
       </section>
-      <section>
+      <section id="pb-frames" tabIndex={-1}>
         <Heading title="Choosing the timeframe" group="frames" />
         <div className="pb-card pb-frames">
           {!book.frames.length && (
@@ -638,9 +590,67 @@ function SetupImageGallery({ setupItem }) {
   );
 }
 
+const factIcons = {
+  context: ScanLine,
+  trigger: Target,
+  invalidation: ShieldX,
+  target: Flag,
+  management: PenLine,
+  example: BookOpen,
+};
+
+function SetupSwitcher({ current, setups, onSelect }) {
+  const index = setups.indexOf(current);
+  return (
+    <div className="pb-switch" role="group" aria-label="Choose a setup">
+      <button
+        className="pb-btn"
+        aria-label="Previous setup"
+        type="button"
+        disabled={!index}
+        onClick={() => onSelect(setups[index - 1].id)}
+      >
+        <ChevronLeft size={18} />
+      </button>
+      <select
+        aria-label="Selected setup"
+        value={current.id}
+        onChange={(event) => onSelect(event.target.value)}
+      >
+        {setups.map((s, i) => (
+          <option key={s.id} value={s.id}>
+            {i + 1}. {s.title}
+          </option>
+        ))}
+      </select>
+      <button
+        className="pb-btn"
+        aria-label="Next setup"
+        type="button"
+        disabled={index === setups.length - 1}
+        onClick={() => onSelect(setups[index + 1].id)}
+      >
+        <ChevronRight size={18} />
+      </button>
+    </div>
+  );
+}
+
 function Setups() {
-  const { book, go, setup, setSetup, day } = useBook();
+  const { book, go, setup, setSetup, day, organising } = useBook();
   const [scorecard, setScorecard] = useState([]);
+  const catalog = useRef(null);
+
+  function selectSetup(id) {
+    const list = catalog.current;
+    if (
+      list &&
+      list.getBoundingClientRect().top < parseFloat(getComputedStyle(list).scrollMarginTop)
+    ) {
+      jumpTo("pb-catalog");
+    }
+    setSetup(id);
+  }
   const year = (day || nyDay()).slice(0, 4);
 
   useEffect(() => {
@@ -678,24 +688,34 @@ function Setups() {
           </p>
         </article>
       ) : (
-        <div className="pb-catalog">
-          <div className="pb-stack">
-            <div className="pb-card pb-list">
+        <div className="pb-catalog" id="pb-catalog" ref={catalog} tabIndex={-1}>
+          {!organising && book.setups.length > 1 && (
+            <SetupSwitcher current={current} setups={book.setups} onSelect={selectSetup} />
+          )}
+          <div className={"pb-stack pb-library" + (organising ? " is-organising" : "")}>
+            <SlidingSelection
+              className="pb-card pb-list"
+              axis="vertical"
+              value={current.id}
+              role="group"
+              aria-label="Setup library"
+            >
               {book.setups.map((s, i) => {
                 const st = scorecard.find((row) => row.id === s.id);
                 return (
-                  <div key={s.id} className="pb-list-item">
+                  <div key={s.id} className="pb-list-item" data-slide-value={s.id}>
                     <button
                       type="button"
                       aria-pressed={s.id === current.id}
-                      onClick={() => setSetup(s.id)}
+                      onClick={() => selectSetup(s.id)}
                     >
                       <span>{String(i + 1).padStart(2, "0")}</span>
                       <span className="pb-list-title">
                         {s.title}
                         {st && (
                           <small>
-                            {st.trades}T{st.win_rate != null ? ` · ${st.win_rate}% WR` : ""}
+                            {st.trades} {st.trades === 1 ? "trade" : "trades"}
+                            {st.win_rate != null ? ` · ${st.win_rate}% WR` : ""}
                             {st.avg_r != null ? ` · ${st.avg_r > 0 ? "+" : ""}${st.avg_r}R` : ""}
                           </small>
                         )}
@@ -705,16 +725,20 @@ function Setups() {
                   </div>
                 );
               })}
-            </div>
-            <p>
-              Link a trade in Journal under Playbook review. Setups stay linked if renamed,
-              and linked Strategy Lab names auto-fill on new cards.
+            </SlidingSelection>
+            <p className="pb-help">
+              Link trades in Journal under Playbook review. Renaming a setup keeps its trades
+              linked. Linked Strategy Lab names fill in automatically.
             </p>
           </div>
-          <article className="pb-card pb-detail">
-            <div className="pb-row">
+          <article className="pb-card pb-detail" key={current.id}>
+            <div className="pb-row pb-detail-head">
               <div>
-                <h2>{current.title}</h2>
+                <span className="pb-eyebrow">
+                  Setup {String(book.setups.indexOf(current) + 1).padStart(2, "0")} /{" "}
+                  {String(book.setups.length).padStart(2, "0")}
+                </span>
+                <h2 aria-live="polite">{current.title}</h2>
                 {(current.lab_strategy || linkedFrame) && (
                   <div className="pb-setup-badges">
                     {current.lab_strategy && (
@@ -730,7 +754,16 @@ function Setups() {
                   </div>
                 )}
               </div>
-              <Edit group="setups" item={current} />
+              <span className="pb-card-actions">
+                <Edit group="setups" item={current} />
+                <button
+                  type="button"
+                  className="pb-btn pb-primary"
+                  onClick={() => go("session", current.id)}
+                >
+                  Plan this setup <ArrowRight size={15} />
+                </button>
+              </span>
             </div>
 
             {currentStats && (
@@ -764,12 +797,21 @@ function Setups() {
               </div>
             )}
 
-            {Object.entries(setupFields).map(([key, label]) => (
-              <div key={key} className={"pb-fact pb-" + key}>
-                <b>{label}</b>
-                <p>{current[key] || "—"}</p>
-              </div>
-            ))}
+            <div className="pb-facts">
+              {Object.entries(setupFields).map(([key, label]) => {
+                const Icon = factIcons[key];
+                if (!current[key] && ["example", "management"].includes(key)) return null;
+                return (
+                  <div key={key} className={"pb-fact pb-" + key}>
+                    <b>
+                      <Icon size={16} aria-hidden="true" />
+                      {label}
+                    </b>
+                    <p>{current[key] || "Not specified"}</p>
+                  </div>
+                );
+              })}
+            </div>
 
             {Boolean(current.checklist?.length) && (
               <div className="pb-fact pb-checklist-fact">
@@ -788,19 +830,8 @@ function Setups() {
             <SetupImageGallery setupItem={current} />
 
             <div className="pb-row">
-              <button
-                type="button"
-                className="pb-btn pb-primary"
-                onClick={() => go("session", current.id)}
-              >
-                Plan this setup <ArrowRight size={15} />
-              </button>
-              <button
-                type="button"
-                className="pb-btn"
-                onClick={() => go("review", current.id)}
-              >
-                View linked trades
+              <button type="button" className="pb-btn" onClick={() => go("review", current.id)}>
+                View linked trades <ArrowRight size={15} />
               </button>
             </div>
           </article>
@@ -810,10 +841,19 @@ function Setups() {
   );
 }
 
+const studyStatuses = ["Question", "In review", "Reviewed", "Parked"];
+
 function Studies() {
-  const { book, save, busy } = useBook();
+  const { book, save, busy, organising } = useBook();
   const [filter, set] = useState("");
-  const shown = book.studies.filter((q) => !filter || q.status === filter);
+  const [query, setQuery] = useState("");
+  const term = organising ? "" : query.trim().toLowerCase();
+  const status = organising ? "" : filter;
+  const matches = book.studies.filter(
+    (q) =>
+      !term || [q.title, q.method, q.result].some((text) => text?.toLowerCase().includes(term)),
+  );
+  const shown = matches.filter((q) => !status || q.status === status);
 
   async function quickStatus(study, nextStatus) {
     if (busy || study.status === nextStatus) return;
@@ -826,37 +866,45 @@ function Studies() {
   }
 
   return (
-    <section className="pb-stack">
+    <section className="pb-studies">
       <Heading title="Research notes" group="studies" />
-      <div className="pb-row">
-        <p>
-          Write the question and test design here. Run trade analysis in{" "}
-          <a href="/lab">Strategy Lab ↗</a>.
-        </p>
-        <select
-          aria-label="Study status"
-          value={filter}
-          onChange={(e) => set(e.target.value)}
-        >
-          <option value="">All questions</option>
-          {["Question", "In review", "Reviewed", "Parked"].map((x) => (
-            <option key={x}>{x}</option>
-          ))}
-        </select>
-      </div>
       <div className="pb-card pb-index">
-        {!shown.length && <p>No questions in this view.</p>}
+        {!organising && (
+          <div className="pb-study-tools">
+            <div className="pb-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search research notes"
+                placeholder="Search research notes"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <select aria-label="Study status" value={filter} onChange={(e) => set(e.target.value)}>
+              <option value="">All questions ({matches.length})</option>
+              {studyStatuses.map((x) => (
+                <option key={x} value={x}>
+                  {x} ({matches.filter((q) => q.status === x).length})
+                </option>
+              ))}
+            </select>
+            <a href="/lab">Strategy Lab ↗</a>
+          </div>
+        )}
+        {!shown.length && (
+          <p role="status">
+            {book.studies.length
+              ? "No matching questions. Try another search or status."
+              : "Add a research question and how you plan to test it. Run the analysis in Strategy Lab."}
+          </p>
+        )}
         {shown.map((s) => {
           const fullIndex = book.studies.findIndex((item) => item.id === s.id);
           return (
             <div className="pb-line" key={s.id}>
               <details>
-                <summary>
-                  <span className={`pb-status-pill is-${s.status.toLowerCase().replace(/\s+/g, "-")}`}>
-                    {s.status}
-                  </span>
-                  {s.title}
-                </summary>
+                <summary>{s.title}</summary>
                 <h3>Method</h3>
                 <p>{s.method || "Add a test design."}</p>
                 {s.result && (
@@ -869,18 +917,21 @@ function Studies() {
               <span className="pb-card-actions">
                 <select
                   aria-label={`Change status for ${s.title}`}
-                  className="pb-inline-status-select"
+                  className={
+                    "pb-inline-status-select pb-status-pill is-" +
+                    s.status.toLowerCase().replace(/\s+/g, "-")
+                  }
                   disabled={busy}
                   value={s.status}
                   onChange={(e) => quickStatus(s, e.target.value)}
                 >
-                  {["Question", "In review", "Reviewed", "Parked"].map((x) => (
+                  {studyStatuses.map((x) => (
                     <option key={x} value={x}>
                       {x}
                     </option>
                   ))}
                 </select>
-                {!filter && (
+                {organising && (
                   <MoveButtons
                     group="studies"
                     id={s.id}
@@ -999,7 +1050,11 @@ function Transfer() {
           <Upload size={14} /> Import
         </button>
       </div>
-      {error && <p className="pb-transfer-error" role="alert">{error}</p>}
+      {error && (
+        <p className="pb-transfer-error" role="alert">
+          {error}
+        </p>
+      )}
     </footer>
   );
 }
@@ -1022,9 +1077,11 @@ function Desk() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [organising, setOrganising] = useState(false);
   const [notice, setNotice] = useState("");
   const [confirmState, setConfirmState] = useState(null);
   const dirty = useRef(false);
+  const lastSetup = useRef("");
   const syncedZone = useRef(false);
 
   const askConfirm = useCallback(
@@ -1042,20 +1099,23 @@ function Desk() {
     });
   }, []);
 
-  const loadBook = useCallback(async (signal) => {
-    try {
-      const result = await api("/personal-playbook", { signal });
-      if (signal?.aborted) return;
-      setCached("/personal-playbook", result);
-      setData(result);
-      if (!hasExplicitDay && !syncedZone.current && result.timezone) {
-        syncedZone.current = true;
-        setDay(dayInZone(result.timezone));
+  const loadBook = useCallback(
+    async (signal) => {
+      try {
+        const result = await api("/personal-playbook", { signal });
+        if (signal?.aborted) return;
+        setCached("/personal-playbook", result);
+        setData(result);
+        if (!hasExplicitDay && !syncedZone.current && result.timezone) {
+          syncedZone.current = true;
+          setDay(dayInZone(result.timezone));
+        }
+      } catch (e) {
+        if (!signal?.aborted) setError(e.message);
       }
-    } catch (e) {
-      if (!signal?.aborted) setError(e.message);
-    }
-  }, [hasExplicitDay]);
+    },
+    [hasExplicitDay],
+  );
 
   useEffect(() => {
     const c = new AbortController();
@@ -1108,8 +1168,22 @@ function Desk() {
       if (!ok) return;
     }
     dirty.current = false;
+    setOrganising(false);
     setTab(next);
-    setSetup(id);
+    // The setup library displays the first setup when there is no explicit selection.
+    // Only carry that context into planning. KPI reviews still default to all setups.
+    const setups = data.book.setups;
+    if (tab === "setups") {
+      lastSetup.current = setups.find((s) => s.id === setup)?.id || setups[0]?.id || "";
+    }
+    if (next === "setups") {
+      const requested = id || setup || lastSetup.current;
+      setSetup(setups.some((s) => s.id === requested) ? requested : "");
+    } else if (next === "session" && tab === "setups") {
+      setSetup(id || lastSetup.current);
+    } else {
+      setSetup(id);
+    }
     setError("");
     window.scrollTo({ top: 0, behavior: "instant" });
   }
@@ -1163,6 +1237,7 @@ function Desk() {
 
   async function reorder(group, id, delta) {
     if (busy || !data?.book) return;
+    if (group === "setups" && !setup) setSetup(data.book.setups[0]?.id || "");
     const nextBook = moveCard(data.book, group, id, delta);
     if (nextBook !== data.book) await save(nextBook);
   }
@@ -1185,6 +1260,7 @@ function Desk() {
         edit,
         save,
         reorder,
+        organising,
         reloadBook: () => loadBook(),
         applyServerBook,
         updateRules,
@@ -1198,43 +1274,7 @@ function Desk() {
         dirty,
       }}
     >
-      <header className="pb-row pb-head">
-        <div>
-          <span className="pb-eyebrow">
-            <LockKeyhole size={13} /> Private workspace
-          </span>
-          <h1>Playbook</h1>
-        </div>
-        <div className="pb-row">
-          <a className="pb-btn" href={"/journal?day=" + day}>
-            Journal <ArrowUpRight size={15} />
-          </a>
-          {tab !== "session" && (
-            <button type="button" className="pb-btn pb-primary" onClick={() => go("session")}>
-              Plan a session <ArrowRight size={15} />
-            </button>
-          )}
-        </div>
-      </header>
-      <SlidingSelection
-        as="nav"
-        aria-label="Playbook sections"
-        className="pb-nav"
-        value={tab}
-      >
-        {Object.entries(tabs).map(([key, [label, Icon]]) => (
-          <button
-            key={key}
-            type="button"
-            data-slide-value={key}
-            aria-current={tab === key ? "page" : undefined}
-            onClick={() => go(key)}
-          >
-            <Icon size={17} />
-            {label}
-          </button>
-        ))}
-      </SlidingSelection>
+      <PlaybookHeader tab={tab} setOrganising={setOrganising} />
       {notice && (
         <div className="pb-toast" role="status">
           <Check size={16} />
@@ -1242,17 +1282,19 @@ function Desk() {
         </div>
       )}
       {!editing && error && <p role="alert">{error}</p>}
-      {tab === "plan" ? (
-        <Plan />
-      ) : tab === "setups" ? (
-        <Setups />
-      ) : tab === "session" ? (
-        <Session map={<SessionMap />} />
-      ) : tab === "review" ? (
-        <Review />
-      ) : (
-        <Studies />
-      )}
+      <div className="pb-view" key={tab}>
+        {tab === "plan" ? (
+          <Plan />
+        ) : tab === "setups" ? (
+          <Setups />
+        ) : tab === "session" ? (
+          <Session map={<SessionMap />} />
+        ) : tab === "review" ? (
+          <Review />
+        ) : (
+          <Studies />
+        )}
+      </div>
       {editing && (
         <Editor
           {...editing}
@@ -1279,7 +1321,10 @@ export default function PlaybookPage() {
     >
       {error ? (
         <p role="alert">
-          {error} <button type="button" onClick={reload}>Retry</button>
+          {error}{" "}
+          <button type="button" onClick={reload}>
+            Retry
+          </button>
         </p>
       ) : !identity ? (
         <p>Opening your workspace…</p>

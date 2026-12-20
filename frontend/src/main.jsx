@@ -1,3 +1,4 @@
+import { LabWorkspaceProvider } from "./LabWorkspace";
 import React, {lazy, Suspense, useEffect, useState} from "react";
 import { createRoot } from "react-dom/client";
 const App=lazy(()=>import("./App"));
@@ -81,9 +82,11 @@ function RootRouter() {
 
   return (
     <ErrorBoundary resetKey={pathname}>
-      <Suspense fallback={<main className="loading-screen" role="status">Opening your workspace…</main>}>
-        {sitePreview() && isSitePath(pathname) ? <SiteExperience pathname={pathname} /> : <App />}
-      </Suspense>
+      <LabWorkspaceProvider pathname={pathname}>
+        <Suspense fallback={<main className="loading-screen" role="status">Opening your workspace…</main>}>
+          {sitePreview() && isSitePath(pathname) ? <SiteExperience pathname={pathname} /> : <App />}
+        </Suspense>
+      </LabWorkspaceProvider>
     </ErrorBoundary>
   );
 }

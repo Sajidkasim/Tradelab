@@ -83,7 +83,6 @@ export function PrimusHeader({ active = 'home', actions, theme, onThemeToggle })
   }
 
   const warm = (href) => () => prefetchRoute(href, api);
-  const replayEnabled = Boolean(localSitePreview() || document.querySelector('meta[name="primus-replay-enabled"]'));
   const showMobileDock = active !== 'home' && active !== 'backtesting';
 
   return <>
@@ -99,7 +98,6 @@ export function PrimusHeader({ active = 'home', actions, theme, onThemeToggle })
         <a href="/playbook" data-slide-value="playbook" onMouseEnter={warm('/playbook')} onFocus={warm('/playbook')} aria-current={active === 'playbook' ? 'page' : undefined}>Playbook</a>
         <hr className="pt-mobile-nav-divider" />
         <a href="/mindset" data-slide-value="mindset" onMouseEnter={warm('/mindset')} onFocus={warm('/mindset')} aria-current={active === 'mindset' ? 'page' : undefined}>Mindset</a>
-        {replayEnabled && <a href="/backtesting" data-slide-value="backtesting" onMouseEnter={warm('/backtesting')} onFocus={warm('/backtesting')} aria-current={active === 'backtesting' ? 'page' : undefined}>Backtesting</a>}
         <a href="/learn" data-slide-value="learn" onMouseEnter={warm('/learn')} onFocus={warm('/learn')} aria-current={active === 'learn' ? 'page' : undefined}>
           Learn {Boolean(bullpen?.people.length) && <span className="bullpen-live"><span className="primus-live-dot" aria-hidden="true" /> LIVE · {bullpen.people.length}</span>}
         </a>
@@ -373,11 +371,11 @@ function HomePage(){
         </section>
       </div>
       <section className="pt-tools-section"><div className="pt-wrap pt-section">
-        <div className="pt-section-heading"><div><span className="pt-overline">YOUR WORKSPACE</span><h2>A place for the data.<br/>And the <em>decisions.</em></h2></div><p>The Lab asks what works. The Journal gives you room to understand what happened. Backtesting lets you practise the setup in replay.</p></div>
+        <div className="pt-section-heading"><div><span className="pt-overline">YOUR WORKSPACE</span><h2>A place for the data.<br/>And the <em>decisions.</em></h2></div><p>Practise a setup in Strategy Lab, compare it with your live trades, then record what you learned in the Journal.</p></div>
         <div className="pt-tools">
           <a className="pt-tool pt-tool-journal" href="/journal"><div className="pt-tool-top"><NotebookPen size={24}/><span>THE DAILY PRACTICE</span><ArrowUpRight/></div><h3>Your trades have<br/>a story. <em>Keep it.</em></h3><p>Plan your session. Add your screenshots. Write down the lesson while it’s still fresh.</p><div className="pt-paper-preview"><span>SESSION NOTES / A PREVIEW</span><strong>What did the market teach you?</strong><div className="pt-paper-line"><span aria-hidden="true">Wait for the level. Then the reaction.</span></div><div className="pt-paper-rule"/><span className="pt-paper-tag">Plan → Trade → Reflect <NotebookPen size={12}/></span></div><span className="pt-tool-bottom">Open Journal <ArrowRight size={18}/></span></a>
           <a className="pt-tool pt-tool-lab" href="/lab"><PrimusTopoField variant="card" /><div className="pt-tool-top"><FlaskConical size={24}/><span>THE RESEARCH PROCESS</span><ArrowUpRight/></div><h3>An idea is a start.<br/><em>Test the setup.</em></h3><p>Explore strategies, levels and confirmations. Let your own recorded results shape the questions.</p><div className="pt-lab-preview"><span>STRATEGY → LEVEL → CONFIRMATION</span><MarketDrawing/><div className="pt-preview-tags" aria-hidden="true"><span>Key level</span><span>Confirmation</span><span>Review</span></div></div><span className="pt-tool-bottom">Enter Strategy Lab <ArrowRight size={18}/></span></a>
-          <a className="pt-tool pt-tool-backtesting" href="/backtesting"><div className="pt-tool-top"><PrimusCompass size={24}/><span>FREE BACKTESTING</span><ArrowUpRight/></div><h3>Replay the market.<br/><em>Practise your edge.</em></h3><p>Multi-chart historical replay across futures, FX, gold, and QQQ — with deterministic fills and Lab export.</p><BacktestingSeamPreview /><span className="pt-tool-bottom">Start backtesting <ArrowRight size={18}/></span></a>
+          <a className="pt-tool pt-tool-backtesting" href="/backtesting"><div className="pt-tool-top"><PrimusCompass size={24}/><span>STRATEGY LAB / BACKTESTING</span><ArrowUpRight/></div><h3>Replay the market.<br/><em>Practise your edge.</em></h3><p>Replay futures, FX, gold or QQQ. Send closed practice trades to your backtest results when you’re ready.</p><BacktestingSeamPreview /><span className="pt-tool-bottom">Start backtesting <ArrowRight size={18}/></span></a>
         </div>
       </div></section>
       <section className="pt-closing"><PrimusSunbeams /><div className="pt-closing-emblem" aria-hidden="true"><PrimusCompass size={46} interactive/></div><span className="pt-overline">A PROCESS WORTH RETURNING TO.</span><h2>Study. Trade.<br/><em>Reflect. Repeat.</em></h2><a className="pt-btn pt-btn-lime" href="/journal">Make room for the next lesson <ArrowUpRight size={18}/></a></section>
