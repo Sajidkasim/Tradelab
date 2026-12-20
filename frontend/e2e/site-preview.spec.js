@@ -317,7 +317,7 @@ test('Strategy Lab compares independent equity curves and filters them from the 
 });
 
 test('Playbook opens the setup editor and the Journal review on desktop and mobile', async ({page}) => {
-  await page.goto(origin + '/playbook');
+  await page.goto(origin + '/playbook?day=2025-01-07');
   const sections = page.getByRole('navigation', {name:'Playbook sections'});
   await expect(page.getByRole('heading',{name:'Session map',exact:true})).toBeVisible();
   await sections.getByRole('button',{name:'Setups',exact:true}).click();
@@ -329,5 +329,9 @@ test('Playbook opens the setup editor and the Journal review on desktop and mobi
   await sections.getByRole('button',{name:'KPIs & lessons'}).click();
   await expect(page.getByRole('heading',{name:'Journal lessons'})).toBeVisible();
   await sections.getByRole('button',{name:'Plan a session'}).click();
-  await expect(page.getByLabel('Journal plan',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Session plan',exact:true})).toBeVisible();
+  const plan = page.getByRole('textbox',{name:'Journal plan',exact:true});
+  await expect(plan).toBeVisible();
+  await plan.fill('Check first obstacle');
+  await expect(page.getByRole('button',{name:'Save to Journal',exact:true})).toBeEnabled();
 });

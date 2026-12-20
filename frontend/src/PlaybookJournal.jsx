@@ -330,6 +330,7 @@ export function Session({ map }) {
                   <label>
                     Journal plan
                     <textarea
+                      aria-label="Journal plan"
                       ref={area}
                       maxLength={12000}
                       rows={14}
