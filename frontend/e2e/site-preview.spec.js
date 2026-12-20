@@ -239,7 +239,7 @@ test('Lab uses the Primus loading logo and exposes its theme button on desktop a
 test('navigation order and Journal account management', async ({page}) => {
   await page.goto(origin + '/journal');
   const nav = page.getByRole('navigation', {name: 'Primus navigation'});
-  await expect(nav.getByRole('link')).toHaveText(['Journal', 'Strategy Lab', 'Mindset', 'Backtesting', 'Learn', 'The Matrix']);
+  await expect(nav.getByRole('link')).toHaveText(['Journal', 'Strategy Lab', 'Playbook', 'Mindset', 'Backtesting', 'Learn', 'The Matrix']);
   await expect(nav.getByRole('button', {name: /glossary/i})).toHaveCount(0);
   await page.getByRole('tab', {name: 'Accounts', exact: true}).click();
   await page.getByRole('button', {name: 'Add account', exact: true}).click();
@@ -314,4 +314,20 @@ test('Strategy Lab compares independent equity curves and filters them from the 
   await page.getByText('Date range', {exact: true}).first().click();
   await expect(page.getByLabel(/From ·/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('Playbook opens the setup editor and the Journal review on desktop and mobile', async ({page}) => {
+  await page.goto(origin + '/playbook');
+  const sections = page.getByRole('navigation', {name:'Playbook sections'});
+  await expect(page.getByRole('heading',{name:'Session map',exact:true})).toBeVisible();
+  await sections.getByRole('button',{name:'Setups',exact:true}).click();
+  await page.getByRole('button',{name:'Add setup',exact:true}).click();
+  const editor = page.getByRole('dialog');
+  await expect(editor.getByLabel('Setup name')).toBeVisible();
+  await editor.getByRole('button',{name:'Close editor'}).click();
+  await page.setViewportSize({width:390,height:844});
+  await sections.getByRole('button',{name:'KPIs & lessons'}).click();
+  await expect(page.getByRole('heading',{name:'Journal lessons'})).toBeVisible();
+  await sections.getByRole('button',{name:'Plan a session'}).click();
+  await expect(page.getByLabel('Journal plan',{exact:true})).toBeVisible();
 });

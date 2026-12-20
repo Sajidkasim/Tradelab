@@ -68,7 +68,15 @@ export default function GuidedTour({ refresh, onClose }) {
       if (r.top < minTop) window.scrollBy({top:r.top-minTop,behavior:'instant'});
     }
     measure();
-    frame = requestAnimationFrame(measure);
+    // A menu or ancestor can animate position without firing a resize.
+    let previous;
+    const trackPosition = () => {
+      const rect = target?.getBoundingClientRect();
+      if (rect && (rect.top !== previous?.top || rect.left !== previous?.left)) measure();
+      previous = rect;
+      frame = requestAnimationFrame(trackPosition);
+    };
+    if (target) frame = requestAnimationFrame(trackPosition);
     const observer = new ResizeObserver(measure);
     if (target) observer.observe(target);
     if (card.current) observer.observe(card.current);

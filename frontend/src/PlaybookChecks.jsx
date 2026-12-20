@@ -27,7 +27,7 @@ export function PlaybookChecks({ trade, busy, onChange }) {
   const answered = Object.keys(questions).filter((key) => trade[key]).length;
   return (
     <details
-      className="pj-confirmation-details"
+      className="pj-playbook-details"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>

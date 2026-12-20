@@ -94,9 +94,9 @@ export function PrimusHeader({ active = 'home', actions, theme, onThemeToggle })
         onClick={(event) => { if (event.target.closest('a')) setOpen(false); }}
         onKeyDown={(event) => { if (event.key === 'Escape') { setOpen(false); event.currentTarget.previousElementSibling?.focus(); } }}
         className={open ? 'is-open' : ''} aria-label="Primus navigation">
-        <a href="/playbook" data-slide-value="playbook" onMouseEnter={warm('/playbook')} onFocus={warm('/playbook')} aria-current={active === 'playbook' ? 'page' : undefined}>Playbook</a>
         <a className="pt-nav-primary" href="/journal" data-slide-value="journal" onMouseEnter={warm('/journal')} onFocus={warm('/journal')} aria-current={active === 'journal' ? 'page' : undefined}>Journal</a>
         <a className="pt-nav-primary" href="/lab" data-slide-value="lab" onMouseEnter={warm('/lab')} onFocus={warm('/lab')} aria-current={active === 'lab' ? 'page' : undefined}>Strategy Lab</a>
+        <a href="/playbook" data-slide-value="playbook" onMouseEnter={warm('/playbook')} onFocus={warm('/playbook')} aria-current={active === 'playbook' ? 'page' : undefined}>Playbook</a>
         <hr className="pt-mobile-nav-divider" />
         <a href="/mindset" data-slide-value="mindset" onMouseEnter={warm('/mindset')} onFocus={warm('/mindset')} aria-current={active === 'mindset' ? 'page' : undefined}>Mindset</a>
         {replayEnabled && <a href="/backtesting" data-slide-value="backtesting" onMouseEnter={warm('/backtesting')} onFocus={warm('/backtesting')} aria-current={active === 'backtesting' ? 'page' : undefined}>Backtesting</a>}
