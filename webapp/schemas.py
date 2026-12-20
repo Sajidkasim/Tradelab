@@ -236,6 +236,11 @@ class TourProgress(StrictModel):
 
 
 class JournalTrade(StrictModel):
+    playbook_setup: str | None = Field(default=None, pattern=r'^[A-Za-z0-9_-]{1,64}$')
+    waited_confirmation: Literal['Yes', 'No'] | None = None
+    stop_placed: Literal['Yes', 'No'] | None = None
+    risk_respected: Literal['Yes', 'No'] | None = None
+    exit_followed: Literal['Yes', 'No'] | None = None
     replay_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     custom_fields: CustomSelections | None = None
     account_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=100)

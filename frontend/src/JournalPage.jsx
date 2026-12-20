@@ -223,11 +223,13 @@ function VoiceDictationButton({cloudEnabled, disabled, onTranscript, onError}) {
 
 export default function JournalPage({theme = 'light'}) {
   const today = ymd(new Date());
-  const requested = new URLSearchParams(location.search).get('day');
+  const [requested] = useState(() => new URLSearchParams(location.search).get('day'));
+  const [nextSetup, setNextSetup] = useState(null);
+  const [requestedSetup] = useState(() => new URLSearchParams(location.search).get('setup'));
   const initialDay = requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) && !Number.isNaN(dayDate(requested).getTime()) && ymd(dayDate(requested)) === requested ? requested : today;
   const [identity, setIdentity] = useState(() => getCachedSession()), [meta, setMeta] = useState(() => getCached('/metadata')), [day, setDay] = useState(initialDay);
   const [entry, setEntry] = useState(() => blank(initialDay)), [savedEntry, setSavedEntry] = useState(null);
-  const [section, setSection] = useState('plan'), [month, setMonth] = useState(initialDay.slice(0, 7));
+  const [section, setSection] = useState(() => new URLSearchParams(location.search).get('section') === 'lesson' ? 'lesson' : 'plan'), [month, setMonth] = useState(initialDay.slice(0, 7));
   const [busy, setBusy] = useState(false), [autoSaving, setAutoSaving] = useState(false);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [saveFailure, setSaveFailure] = useState(null);
@@ -375,8 +377,15 @@ export default function JournalPage({theme = 'light'}) {
   useEffect(() => {
     if (!dirty) return;
     const leave = e => { e.preventDefault(); e.returnValue = ''; };
+    const toPlaybook = e => {
+      if (e.detail.next.startsWith('/playbook') && !confirm('Leave Journal without saving your edits?')) e.preventDefault();
+    };
+    window.addEventListener('primus:before-navigate', toPlaybook);
     window.addEventListener('beforeunload', leave);
-    return () => window.removeEventListener('beforeunload', leave);
+    return () => {
+      window.removeEventListener('primus:before-navigate', toPlaybook);
+      window.removeEventListener('beforeunload', leave);
+    };
   }, [dirty]);
 
   useEffect(() => { if (viewing) viewer.current?.showModal(); }, [viewing]);
@@ -528,9 +537,29 @@ export default function JournalPage({theme = 'light'}) {
 
   function edit(field, value) { setEntry(old => ({...old, [field]: value})); setNotice(''); }
 
+  useEffect(() => {
+    if (!identity?.authenticated || !requestedSetup) return;
+    const c = new AbortController();
+    api('/personal-playbook/setups', {signal:c.signal}).then(list => {
+      if (!c.signal.aborted) setNextSetup(list.find(s => s.id === requestedSetup) || null);
+    }).catch(() => {}); // The setup can still be selected on the trade card.
+    return () => c.abort();
+  }, [requestedSetup, identity?.authenticated]);
+
+  function clearPendingSetup() {
+    setNextSetup(null);
+    const url = new URL(location.href);
+    url.searchParams.delete('setup');
+    history.replaceState(history.state, '', url);
+  }
+
   function addTrade() {
     if (entry.trades.length >= 30) return;
     const trade = {id: crypto.randomUUID().replaceAll('-', ''), symbol: '', direction: '', strategy: '', time: '', source: 'manual', notes: '', outcome: 'not_recorded', confirmations: [], lab_trade_id: null};
+    if (nextSetup && day === initialDay) {
+      trade.playbook_setup = nextSetup.id;
+      clearPendingSetup();
+    }
     edit('trades', [...entry.trades, trade]);
     setExpanded(trade.id);
     setFreshTradeId(trade.id);
@@ -540,6 +569,7 @@ export default function JournalPage({theme = 'light'}) {
     if (entry.trades.length >= 30) return;
     const copy = {
       ...narrative(sourceTrade),
+      waited_confirmation: null, stop_placed: null, risk_respected: null, exit_followed: null,
       id: crypto.randomUUID().replaceAll('-', ''),
       time: '',
       net_pnl: null,
@@ -930,6 +960,8 @@ export default function JournalPage({theme = 'light'}) {
               </div>
             </div>
             <h3>{current.title}</h3>
+            {section === 'plan' && <a className="pj-playbook-link" href={'/playbook?tab=session&day=' + day}>Plan this session in Playbook ↗</a>}
+            {section === 'lesson' && <a className="pj-playbook-link" href={'/playbook?tab=review&day=' + day}>View lessons and KPIs in Playbook ↗</a>}
             <textarea aria-label={current.label} value={entry[section]} maxLength={section === 'notes' ? 20000 : 12000} placeholder={current.placeholder} onChange={e => edit(section, e.target.value)} disabled={busy}/>
             <div className="pt-writing-footer">
               <div className="pj-writing-tools">
@@ -1019,6 +1051,10 @@ export default function JournalPage({theme = 'light'}) {
             setSavedEntry(unlink);
           }}/>
 
+          {nextSetup && day === initialDay && <div className="pj-day-feedback">
+            <span>Next trade · {nextSetup.title}</span>
+            <button type="button" className="pj-focus-trigger" onClick={clearPendingSetup}>Clear setup</button>
+          </div>}
           <JournalTradeCards
             palette={meta.palette[theme]}
             accountFilter={account}

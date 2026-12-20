@@ -197,9 +197,10 @@ def create_app(config: Settings | None = None):
         if not config.site_enabled and not (config.site_preview and config.local):
             raise HTTPException(404)
 
-    from . import routes_imports, routes_journal, routes_matrix, routes_tools
+    from . import playbook, routes_imports, routes_journal, routes_matrix, routes_tools
     routes_matrix.mount(app, config, workspace)
     routes_journal.mount(app, config, workspace, check_write, db)
+    playbook.mount(app, config, workspace, db, journal_preview)
     routes_tools.mount(app, workspace, db)
     routes_imports.mount(app, workspace, signer, db)
 
@@ -248,7 +249,7 @@ def create_app(config: Settings | None = None):
                 'voice_journal_enabled': daily_journal.voice_transcribe_enabled()}
 
     def google_return_paths():
-        paths = ('/lab', '/journal', '/learn', '/mindset', '/matrix') if (config.site_enabled or config.site_preview) else (config.lab_path or '/',)
+        paths = ('/lab', '/journal', '/playbook', '/learn', '/mindset', '/matrix') if (config.site_enabled or config.site_preview) else (config.lab_path or '/',)
         if config.local or config.replay_enabled:paths=(*paths,'/backtesting')
         return paths
 
@@ -809,7 +810,7 @@ def create_app(config: Settings | None = None):
                 return RedirectResponse(config.lab_path + ('#trades' if path in ('trades', 'journal') else '' if path == 'overview' else '/' + path), status_code=307)
             if path == 'lab/':
                 return RedirectResponse('/lab', status_code=307)
-            if path not in ('lab', 'lab/trades', 'lab/journal', 'lab/overview', 'lab/import', 'lab/tools') and not (website and (path in ('', 'signin', 'journal', 'journal/', 'learn', 'mindset', 'matrix') or ((config.local or config.replay_enabled) and path == 'backtesting'))):
+            if path not in ('lab', 'lab/trades', 'lab/journal', 'lab/overview', 'lab/import', 'lab/tools') and not (website and (path in ('', 'signin', 'journal', 'journal/', 'playbook', 'learn', 'mindset', 'matrix') or ((config.local or config.replay_enabled) and path == 'backtesting'))):
                 raise HTTPException(404)
         index = config.assets / "index.html"
         if not index.is_file():

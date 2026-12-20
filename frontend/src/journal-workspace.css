@@ -1475,3 +1475,12 @@
   .pj-workspace .pt-mobile-date > input { display:block; width:100%; max-width:100%; min-width:0; box-sizing:border-box; -webkit-appearance:none; appearance:none; padding:10px 14px; font-size:16px; text-align:left; }
   .pj-workspace .pt-mobile-date > input::-webkit-date-and-time-value { text-align:left; }
 }
+
+.pj-playbook-review{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px;align-items:end;padding:8px 0 18px}
+.pj-playbook-review .pj-field{min-width:0;margin:0}
+.pj-playbook-review select{width:100%;min-width:0}
+.pj-playbook-link{display:inline-block;color:var(--desk-focus);font-size:13px;font-weight:550;margin:6px 0 12px}
+
+.pj-playbook-details{margin:0 0 18px;border-block:1px solid var(--pt-line)}
+.pj-playbook-details>summary{padding-block:10px;min-height:40px;cursor:pointer;font-size:13px;font-weight:550}
+.pj-playbook-details>summary>span{margin-inline-start:8px;font-size:12px;font-weight:400;color:var(--pt-muted)}

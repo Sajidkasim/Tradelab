@@ -22,6 +22,7 @@ import {useBullpen} from './hooks/usePresence';
 export const localSitePreview = () => document.querySelector('meta[name="primus-site-preview"]')?.content === 'true';
 export const sitePreview = () => localSitePreview() || document.querySelector('meta[name="primus-site-enabled"]')?.content === 'true';
 
+const PlaybookPage = lazy(() => import('./PlaybookPage'));
 const JournalPage = lazy(() => import('./JournalPage'));
 const MatrixPage = lazy(() => import('./MatrixPage'));
 const LearnPage = lazy(() => import('./LearnPage'));
@@ -95,6 +96,7 @@ export function PrimusHeader({ active = 'home', actions, theme, onThemeToggle })
         className={open ? 'is-open' : ''} aria-label="Primus navigation">
         <a className="pt-nav-primary" href="/journal" data-slide-value="journal" onMouseEnter={warm('/journal')} onFocus={warm('/journal')} aria-current={active === 'journal' ? 'page' : undefined}>Journal</a>
         <a className="pt-nav-primary" href="/lab" data-slide-value="lab" onMouseEnter={warm('/lab')} onFocus={warm('/lab')} aria-current={active === 'lab' ? 'page' : undefined}>Strategy Lab</a>
+        <a href="/playbook" data-slide-value="playbook" onMouseEnter={warm('/playbook')} onFocus={warm('/playbook')} aria-current={active === 'playbook' ? 'page' : undefined}>Playbook</a>
         <hr className="pt-mobile-nav-divider" />
         <a href="/mindset" data-slide-value="mindset" onMouseEnter={warm('/mindset')} onFocus={warm('/mindset')} aria-current={active === 'mindset' ? 'page' : undefined}>Mindset</a>
         {replayEnabled && <a href="/backtesting" data-slide-value="backtesting" onMouseEnter={warm('/backtesting')} onFocus={warm('/backtesting')} aria-current={active === 'backtesting' ? 'page' : undefined}>Backtesting</a>}
@@ -389,5 +391,5 @@ function ArrowDownSmall(){return <ChevronDown size={13}/>}
 export default function SiteExperience({ pathname = location.pathname } = {}){
   const [theme,setTheme]=useState(()=>localStorage.getItem('primus-theme')==='dark'?'dark':'light');
   useEffect(()=>{document.documentElement.dataset.theme=theme;delete document.documentElement.dataset.appearance;localStorage.setItem('primus-theme',theme)},[theme]);
-  return <SiteThemeContext.Provider value={{theme,toggle:()=>setTheme(value=>value==='dark'?'light':'dark')}}>{pathname==='/signin'?<PrimusSignIn/>:['/learn','/mindset','/matrix'].includes(pathname)?<Suspense fallback={pathname==='/matrix'?<MatrixLoading/>:<div className="loading-screen">Opening your workspace…</div>}>{pathname==='/learn'?<LearnPage/>:pathname==='/matrix'?<MatrixPage theme={theme}/>:<MindsetPage/>}</Suspense>:pathname==='/backtesting'?<Suspense fallback={<div className="loading-screen">Loading chart…</div>}><BacktestingPage theme={theme} onThemeToggle={()=>setTheme(value=>value==='dark'?'light':'dark')}/></Suspense>:pathname.startsWith('/journal')?<Suspense fallback={<div className="loading-screen">Opening your Journal…</div>}><JournalPage theme={theme}/></Suspense>:<HomePage/>}</SiteThemeContext.Provider>;
+  return <SiteThemeContext.Provider value={{theme,toggle:()=>setTheme(value=>value==='dark'?'light':'dark')}}>{pathname==='/signin'?<PrimusSignIn/>:['/learn','/mindset','/matrix','/playbook'].includes(pathname)?<Suspense fallback={pathname==='/matrix'?<MatrixLoading/>:<div className="loading-screen">Opening your workspace…</div>}>{pathname==='/playbook'?<PlaybookPage/>:pathname==='/learn'?<LearnPage/>:pathname==='/matrix'?<MatrixPage theme={theme}/>:<MindsetPage/>}</Suspense>:pathname==='/backtesting'?<Suspense fallback={<div className="loading-screen">Loading chart…</div>}><BacktestingPage theme={theme} onThemeToggle={()=>setTheme(value=>value==='dark'?'light':'dark')}/></Suspense>:pathname.startsWith('/journal')?<Suspense fallback={<div className="loading-screen">Opening your Journal…</div>}><JournalPage theme={theme}/></Suspense>:<HomePage/>}</SiteThemeContext.Provider>;
 }
