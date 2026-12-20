@@ -50,19 +50,28 @@ test("workspace navigation uses the same moving indicator on desktop and mobile"
   const selection = navigation.locator(".sliding-selection-highlight");
   await expect(navigation.getByRole("link", { name: "Journal", exact: true })).toHaveAttribute("data-slide-selected", "");
   await expect(selection).toBeVisible();
-  const journalX = (await selection.boundingBox()).x;
+  // The header can remount between the visibility check and the measurement.
+  async function markerX(locator) {
+    let box;
+    await expect.poll(async () => {
+      box = await locator.boundingBox();
+      return box?.width ?? 0;
+    }).toBeGreaterThan(0);
+    return box.x;
+  }
+  const journalX = await markerX(selection);
   await navigation.getByRole("link", { name: "Strategy Lab", exact: true }).click();
   await expect(navigation.getByRole("link", { name: "Strategy Lab", exact: true })).toHaveAttribute("data-slide-selected", "");
-  await expect.poll(async () => (await selection.boundingBox()).x).toBeGreaterThan(journalX);
+  await expect.poll(async () => (await selection.boundingBox())?.x ?? -Infinity).toBeGreaterThan(journalX);
 
   await page.setViewportSize({ width: 320, height: 760 });
   const dock = page.getByRole("navigation", { name: "Mobile workspace bar" });
   await expect(dock.getByRole("link", { name: "Lab", exact: true })).toHaveAttribute("data-slide-selected", "");
   const marker = dock.locator(".sliding-selection-highlight");
-  const labX = (await marker.boundingBox()).x;
+  const labX = await markerX(marker);
   await dock.getByRole("link", { name: "Journal", exact: true }).click();
   await expect(dock.getByRole("link", { name: "Journal", exact: true })).toHaveAttribute("data-slide-selected", "");
-  await expect.poll(async () => (await marker.boundingBox()).x).toBeLessThan(labX);
+  await expect.poll(async () => (await marker.boundingBox())?.x ?? Infinity).toBeLessThan(labX);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(marker).toHaveCSS("transition-duration", "0s");
