@@ -9,6 +9,7 @@ export const tradeNarrative = trade => Object.fromEntries([
   'id', 'symbol', 'direction', 'strategy', 'time', 'source', 'notes', 'outcome', 'confirmations',
   'level', 'timeframe', 'entry_timeframe', 'planned_rr', 'risk_amount', 'net_pnl', 'setup_grade',
   'playbook_setup', 'waited_confirmation', 'stop_placed', 'risk_respected', 'exit_followed',
+  'playbook_checks', 'playbook_confluence',
   'account_id', 'account_ids', 'replay_id',
 ].map(key => [key, trade[key]]));
 

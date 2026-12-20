@@ -117,11 +117,13 @@ export function prefetchRoute(href, apiFn) {
     if (signedIn && apiFn) warmApi(apiFn, '/metadata');
   } else if (path === '/playbook') {
     loadChunk('playbook', () => import('./PlaybookPage'));
+    if (signedIn && apiFn) warmApi(apiFn, '/personal-playbook');
   } else if (path === '/journal' || path.startsWith('/journal/')) {
     loadChunk('journal', () => import('./JournalPage'));
     if (signedIn && apiFn) {
       warmApi(apiFn, '/metadata');
       warmApi(apiFn, '/journal-accounts');
+      warmApi(apiFn, '/personal-playbook/journal-meta');
     }
   } else if (path === '/mindset') {
     loadChunk('mindset', () => import('./MindsetPage'));

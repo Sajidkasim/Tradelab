@@ -18,6 +18,7 @@ import useTradeDismissal from './useTradeDismissal';
 import {money} from './format';
 import FloatingAura from './FloatingAura';
 import JournalTradeCards, {JournalScreenshots} from './JournalTradeCards';
+import {loadPlaybookJournalMeta} from './PlaybookChecks';
 import './journal-workspace.css';
 import JournalReplayImports from './JournalReplay';
 import JournalReset from './JournalReset';
@@ -226,6 +227,9 @@ export default function JournalPage({theme = 'light'}) {
   const [requested] = useState(() => new URLSearchParams(location.search).get('day'));
   const [nextSetup, setNextSetup] = useState(null);
   const [requestedSetup] = useState(() => new URLSearchParams(location.search).get('setup'));
+  const [requestedCard] = useState(() => new URLSearchParams(location.search).get('card'));
+  const [requestedReview] = useState(() => new URLSearchParams(location.search).get('review') === '1');
+  const scrolledCardRef = useRef(false);
   const initialDay = requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) && !Number.isNaN(dayDate(requested).getTime()) && ymd(dayDate(requested)) === requested ? requested : today;
   const [identity, setIdentity] = useState(() => getCachedSession()), [meta, setMeta] = useState(() => getCached('/metadata')), [day, setDay] = useState(initialDay);
   const [entry, setEntry] = useState(() => blank(initialDay)), [savedEntry, setSavedEntry] = useState(null);
@@ -396,6 +400,14 @@ export default function JournalPage({theme = 'light'}) {
     return () => cancelAnimationFrame(frame);
   }, [freshTradeId]);
 
+  useEffect(() => {
+    if (!requestedCard || scrolledCardRef.current || loadedDay !== day) return;
+    if (!entry.trades.some(t => t.id === requestedCard)) return;
+    scrolledCardRef.current = true;
+    const frame = requestAnimationFrame(() => document.querySelector('.pj-trade-card.is-open')?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}));
+    return () => cancelAnimationFrame(frame);
+  }, [requestedCard, loadedDay, day, entry.trades]);
+
   function toggleAutoSave(checked) {
     setAutoSaveEnabled(checked);
     try { localStorage.setItem('primus_journal_autosave', checked ? 'true' : 'false'); } catch {}
@@ -539,12 +551,29 @@ export default function JournalPage({theme = 'light'}) {
 
   useEffect(() => {
     if (!identity?.authenticated || !requestedSetup) return;
-    const c = new AbortController();
-    api('/personal-playbook/setups', {signal:c.signal}).then(list => {
-      if (!c.signal.aborted) setNextSetup(list.find(s => s.id === requestedSetup) || null);
+    let alive = true;
+    loadPlaybookJournalMeta().then(data => {
+      if (alive) setNextSetup((data?.setups || []).find(s => s.id === requestedSetup) || null);
     }).catch(() => {}); // The setup can still be selected on the trade card.
-    return () => c.abort();
+    return () => { alive = false; };
   }, [requestedSetup, identity?.authenticated]);
+
+  async function promoteScreenshotToPlaybook(setupId, imageId, trade) {
+    if (busy || !setupId) return;
+    setBusy(true); setError('');
+    try {
+      const label = [trade?.symbol, trade?.setup_grade, day].filter(Boolean).join(' · ');
+      await api(`/personal-playbook/setups/${encodeURIComponent(setupId)}/images/from-journal`, {
+        method: 'POST',
+        body: { day, image_id: imageId, caption: label || `Journal · ${day}`, kind: 'example' },
+      });
+      setNotice('Screenshot saved to your Playbook setup.');
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function clearPendingSetup() {
     setNextSetup(null);
@@ -558,6 +587,7 @@ export default function JournalPage({theme = 'light'}) {
     const trade = {id: crypto.randomUUID().replaceAll('-', ''), symbol: '', direction: '', strategy: '', time: '', source: 'manual', notes: '', outcome: 'not_recorded', confirmations: [], lab_trade_id: null};
     if (nextSetup && day === initialDay) {
       trade.playbook_setup = nextSetup.id;
+      if (nextSetup.lab_strategy) trade.strategy = nextSetup.lab_strategy;
       clearPendingSetup();
     }
     edit('trades', [...entry.trades, trade]);
@@ -570,6 +600,7 @@ export default function JournalPage({theme = 'light'}) {
     const copy = {
       ...narrative(sourceTrade),
       waited_confirmation: null, stop_placed: null, risk_respected: null, exit_followed: null,
+      playbook_checks: null, playbook_confluence: null,
       id: crypto.randomUUID().replaceAll('-', ''),
       time: '',
       net_pnl: null,
@@ -1082,6 +1113,8 @@ export default function JournalPage({theme = 'light'}) {
             presets={presets}
             onSavePreset={savePreset}
             onDeletePreset={deletePreset}
+            autoOpenPlaybookId={requestedReview ? requestedCard : null}
+            onPromoteToPlaybook={promoteScreenshotToPlaybook}
           />
 
           {(identity.images_enabled ?? localSitePreview()) && (

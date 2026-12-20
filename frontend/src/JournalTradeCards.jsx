@@ -9,7 +9,7 @@ import VocabularySelect from './VocabularySelect';
 import {money} from './format';
 import {JournalReplayLink, ReplayButton} from './JournalReplay';
 
-export function JournalScreenshots({images, allImages, day, busy, onUpload, onRemove, onView, label = 'Upload screenshot', canUpload = true}) {
+export function JournalScreenshots({images, allImages, day, busy, onUpload, onRemove, onView, label = 'Upload screenshot', canUpload = true, onPromoteToPlaybook = null}) {
   const input = useRef();
   const [clipboardHint, setClipboardHint] = useState('');
   const [reading, setReading] = useState(false);
@@ -52,7 +52,7 @@ export function JournalScreenshots({images, allImages, day, busy, onUpload, onRe
       <ImagePlus size={23}/><div><strong>Drop a chart, <button type="button" disabled={disabled || reading} onClick={pasteImage}>Paste image</button> or <button type="button" disabled={disabled} onClick={() => input.current?.click()}>choose an image</button></strong><small>PNG, JPEG, WebP · up to 8 MB · six screenshots per day</small>{clipboardHint && <small role="status">{clipboardHint}</small>}</div>
       <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" aria-label={label} hidden disabled={busy || allImages.length >= 6} onChange={e => {onUpload(e.target.files[0]); e.target.value = '';}}/>
     </div> : <p className="pj-image-pending">Screenshot uploads will be available once private cloud storage is connected.</p>}
-    {!!images.length && <div className="pt-image-grid">{images.map(item => {const n = allImages.findIndex(i => i.id === item.id) + 1, url = `/api/journal/${day}/images/${item.id}`; return <figure key={item.id}><button type="button" className="pt-image-open" aria-label={`Open screenshot ${n}`} onClick={() => onView(url)}><img src={url} alt={`Trading screenshot ${n}`} loading="lazy"/></button><figcaption><span>Chart {n}</span><a href={url} download="primus-screenshot.webp" aria-label={`Download screenshot ${n}`}><Download size={16}/></a><button type="button" disabled={busy} aria-label={`Remove screenshot ${n}`} onClick={() => onRemove(item.id)}><Trash2 size={16}/></button></figcaption></figure>;})}</div>}
+    {!!images.length && <div className="pt-image-grid">{images.map(item => {const n = allImages.findIndex(i => i.id === item.id) + 1, url = `/api/journal/${day}/images/${item.id}`; return <figure key={item.id}><button type="button" className="pt-image-open" aria-label={`Open screenshot ${n}`} onClick={() => onView(url)}><img src={url} alt={`Trading screenshot ${n}`} loading="lazy"/></button><figcaption><span>Chart {n}</span>{onPromoteToPlaybook && <button type="button" disabled={busy} title="Save to Playbook setup" aria-label={`Save screenshot ${n} to Playbook setup`} onClick={() => onPromoteToPlaybook(item.id)}><BookmarkPlus size={16}/></button>}<a href={url} download="primus-screenshot.webp" aria-label={`Download screenshot ${n}`}><Download size={16}/></a><button type="button" disabled={busy} aria-label={`Remove screenshot ${n}`} onClick={() => onRemove(item.id)}><Trash2 size={16}/></button></figcaption></figure>;})}</div>}
   </div>;
 }
 
@@ -77,7 +77,7 @@ export default function JournalTradeCards({
   entry, meta, palette, accounts, accountFilter, busy, expanded, setExpanded,
   onChange, onSave, saving, savedTrades, dirty, onAdd, onDuplicate, onRemove, onUpload, onRemoveImage, onView,
   onAddToLab, onLink, canUpload, freshTradeId,
-  presets = [], onSavePreset, onDeletePreset,
+  presets = [], onSavePreset, onDeletePreset, autoOpenPlaybookId = null, onPromoteToPlaybook = null,
 }) {
   const [showArchivedAccounts, setShowArchivedAccounts] = useState(false);
   const [presetName, setPresetName] = useState('');
@@ -203,9 +203,9 @@ export default function JournalTradeCards({
               disabled={busy || Boolean(trade.lab_trade_id)}
               onChange={(value) => onChange(trade.id, 'custom_fields', value)}/>
           </div>}
-          <PlaybookChecks trade={trade} busy={busy} onChange={onChange}/>
+          <PlaybookChecks trade={trade} busy={busy} onChange={onChange} autoOpen={autoOpenPlaybookId === trade.id}/>
           <label className="pj-field pj-trade-notes">Trade notes<textarea aria-label="Trade notes" rows={2} maxLength={6000} placeholder="Add a note…" value={trade.notes} disabled={busy} onChange={e => onChange(trade.id, 'notes', e.target.value)}/></label>
-          <JournalScreenshots images={entry.images.filter(i => i.trade_id === trade.id)} allImages={entry.images} day={entry.day} busy={busy} onUpload={file => onUpload(file, trade.id)} onRemove={onRemoveImage} onView={onView} label={`Upload screenshot for trade ${index + 1}`} canUpload={canUpload}/>
+          <JournalScreenshots images={entry.images.filter(i => i.trade_id === trade.id)} allImages={entry.images} day={entry.day} busy={busy} onUpload={file => onUpload(file, trade.id)} onRemove={onRemoveImage} onView={onView} label={`Upload screenshot for trade ${index + 1}`} canUpload={canUpload} onPromoteToPlaybook={trade.playbook_setup && onPromoteToPlaybook ? (imageId) => onPromoteToPlaybook(trade.playbook_setup, imageId, trade) : null}/>
           <div className="pj-trade-actions">
             <JournalReplayLink trade={trade} day={entry.day} timezone={meta?.journal_preferences?.timezone || 'America/New_York'} onChange={value => onChange(trade.id, 'replay_id', value)}/>
             {trade.lab_trade_id && !trade.replay_id && <ReplayButton reference={`lab-${trade.lab_trade_id}`} notes={trade.notes}/>}

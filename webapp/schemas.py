@@ -241,6 +241,8 @@ class JournalTrade(StrictModel):
     stop_placed: Literal['Yes', 'No'] | None = None
     risk_respected: Literal['Yes', 'No'] | None = None
     exit_followed: Literal['Yes', 'No'] | None = None
+    playbook_checks: dict[Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{1,64}$')], Literal['Yes', 'No']] | None = Field(default=None, max_length=12)
+    playbook_confluence: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = Field(default=None, max_length=12)
     replay_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     custom_fields: CustomSelections | None = None
     account_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=100)

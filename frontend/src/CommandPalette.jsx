@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, Brain, Compass, FlaskConical, Home, Moon, NotebookPen, PlayCircle, Search, Sun,
+  BookOpen, Brain, ClipboardList, Compass, FlaskConical, Home, Moon, NotebookPen, PlayCircle, Search, Sun,
 } from 'lucide-react';
 import { navigateTo } from './paths';
 import SlidingSelection from './SlidingSelection';
 
 const COMMANDS = [
-  { id: 'playbook', label: 'Playbook', sub: 'Trading plan, setups, session map & KPIs', href: '/playbook', icon: BookOpen },
+  { id: 'playbook', label: 'Playbook', sub: 'Trading plan, setups, session map & KPIs', href: '/playbook', icon: ClipboardList, key: 'G P' },
   { id: 'journal', label: 'Daily Journal', sub: 'Log trades, prop accounts & session notes', href: '/journal', icon: NotebookPen, key: 'G J' },
   { id: 'matrix', label: 'The Matrix', sub: 'Pre-market sizing gate, bias & catalysts', href: '/matrix', icon: Compass, key: 'G M' },
   { id: 'lab', label: 'Strategy Lab', sub: 'Edge analytics, equity curves & trade review', href: '/lab', icon: FlaskConical, key: 'G L' },
@@ -97,7 +97,7 @@ export default function CommandPalette({ open, onClose, theme, onToggleTheme }) 
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to Journal, Matrix, Lab, Mindset, or switch theme…"
+            placeholder="Jump to Journal, Playbook, Matrix, Lab, Mindset, or switch theme…"
             aria-label="Jump to workspace"
           />
           <button type="button" className="primus-cmd-esc" onClick={onClose}>Esc</button>

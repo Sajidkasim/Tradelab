@@ -1,5 +1,7 @@
-from webapp import playbook
-from tests.test_daily_journal import draft, login  # noqa: F401
+from core.registry import COACH_PROVIDERS
+from extensions import ai_coach
+from webapp import journal_replay, playbook
+from tests.test_daily_journal import draft, login, picture  # noqa: F401
 
 URL = '/api/personal-playbook'
 
@@ -72,7 +74,6 @@ def test_playbook_validation_and_review(draft, monkeypatch, tmp_path):
     assert not client.get(review).json()['lessons']
 
 
-
 def test_playbook_gap_and_site_routing(draft):
     client, _, state = draft
     login(client, state)
@@ -85,3 +86,203 @@ def test_playbook_gap_and_site_routing(draft):
         assert client.post(path, json={'close': a, 'opening': b}).json() == expected
     assert client.post(path, json={'close': 10, 'opening': 10}).json() == []
     assert client.post(path, json={'close': 0, 'opening': 10}).status_code == 422
+
+
+def test_playbook_live_broker_replay_and_mixed_no_trade_day(draft, monkeypatch, tmp_path):
+    client, app, state = draft
+    monkeypatch.setattr(playbook, 'OWNER_FILE', tmp_path / 'absent.json')
+    login(client, state)
+    # Seed a live broker execution replay record so replay_id is valid on a live card.
+    replay_id = 'f' * 32
+    db = app.state.workspaces.database('owner')
+    db.set_setting(journal_replay.KEY, {
+        replay_id: {'id': replay_id, 'symbol': 'NQ', 'provider': 'projectx', 'executions': []},
+    })
+    assert client.put('/api/journal/2026-06-10', json={
+        'plan_followed': 'Yes',
+        'trades': [{
+            'id': '1' * 32, 'symbol': 'NQ', 'source': 'manual', 'replay_id': replay_id,
+            'playbook_setup': 'ny-sweep', 'net_pnl': 400, 'risk_amount': 200,
+            'waited_confirmation': 'Yes', 'stop_placed': 'Yes',
+            'risk_respected': 'Yes', 'exit_followed': 'Yes',
+        }],
+    }).status_code == 200
+    # Mixed day: explicit no-trade live session alongside a backtest card still counts plan_followed.
+    assert client.put('/api/journal/2026-06-11', json={
+        'traded_today': 'No', 'no_trade_plan': True, 'plan_followed': 'Yes',
+        'trades': [{'id': '2' * 32, 'symbol': 'NQ', 'source': 'backtest'}],
+    }).status_code == 200
+
+    data = client.get(URL + '/review?start=2026-06-01&end=2026-06-30').json()
+    assert [t['id'] for t in data['trades']] == ['1' * 32]
+    assert data['trades'][0]['realised_r'] == 2.0
+    assert data['trades'][0]['disciplined'] is True
+    assert data['metrics']['plan_followed'] == {'eligible': 2, 'answered': 2, 'yes': 2}
+
+
+def test_playbook_discipline_impact_scorecard_custom_checks_and_deltas(draft, monkeypatch, tmp_path):
+    client, _, state = draft
+    monkeypatch.setattr(playbook, 'OWNER_FILE', tmp_path / 'absent.json')
+    login(client, state)
+    book_payload = {
+        'hero': {'title': 'Trade the reaction', 'body': 'Patience first.'},
+        'setups': [{
+            'id': 'ny-open', 'title': 'NY Open Sweep', 'lab_strategy': 'Sweep MSS',
+            'checklist': ['HTF level swept', '1m MSS'],
+        }],
+        'checks': [{'id': 'no-chase', 'label': 'Did not chase candle', 'goal': 90}],
+    }
+    assert client.put(URL, json={'revision': 0, 'book': book_payload}).status_code == 200
+
+    meta = client.get(URL + '/journal-meta').json()
+    assert meta['setups'][0]['lab_strategy'] == 'Sweep MSS'
+    assert meta['setups'][0]['checklist'] == ['HTF level swept', '1m MSS']
+    assert meta['checks'][0]['id'] == 'no-chase'
+
+    # Prior period trade (April) for period-over-period delta check.
+    assert client.put('/api/journal/2026-04-15', json={
+        'plan_followed': 'No',
+        'trades': [{
+            'id': 'a' * 32, 'symbol': 'NQ', 'playbook_setup': 'ny-open',
+            'net_pnl': -100, 'risk_amount': 100,
+            'waited_confirmation': 'No', 'stop_placed': 'Yes',
+            'risk_respected': 'Yes', 'exit_followed': 'Yes',
+            'playbook_checks': {'no-chase': 'No'},
+        }],
+    }).status_code == 200
+
+    # Current period trades (May): one disciplined winner (+3R), one rule-break loser (-1R).
+    assert client.put('/api/journal/2026-05-10', json={
+        'plan_followed': 'Yes',
+        'trades': [
+            {
+                'id': 'b' * 32, 'symbol': 'NQ', 'playbook_setup': 'ny-open',
+                'net_pnl': 600, 'risk_amount': 200,
+                'waited_confirmation': 'Yes', 'stop_placed': 'Yes',
+                'risk_respected': 'Yes', 'exit_followed': 'Yes',
+                'playbook_checks': {'no-chase': 'Yes'},
+                'playbook_confluence': ['HTF level swept', '1m MSS'],
+            },
+            {
+                'id': 'c' * 32, 'symbol': 'NQ', 'playbook_setup': 'ny-open',
+                'net_pnl': -200, 'risk_amount': 200,
+                'waited_confirmation': 'No', 'stop_placed': 'Yes',
+                'risk_respected': 'Yes', 'exit_followed': 'No',
+                'playbook_checks': {'no-chase': 'No'},
+            },
+        ],
+    }).status_code == 200
+
+    rev = client.get(URL + '/review?start=2026-05-01&end=2026-05-31').json()
+    assert rev['discipline_impact']['disciplined']['trades'] == 1
+    assert rev['discipline_impact']['disciplined']['net_pnl'] == 600.0
+    assert rev['discipline_impact']['disciplined']['avg_r'] == 3.0
+    assert rev['discipline_impact']['disciplined']['win_rate'] == 100.0
+    assert rev['discipline_impact']['broken']['trades'] == 1
+    assert rev['discipline_impact']['broken']['net_pnl'] == -200.0
+    assert rev['discipline_impact']['broken']['avg_r'] == -1.0
+    assert rev['discipline_impact']['broken']['win_rate'] == 0.0
+    assert rev['rule_cost']['waited_confirmation']['yes_avg_r'] == 3.0
+    assert rev['rule_cost']['waited_confirmation']['no_avg_r'] == -1.0
+    assert rev['custom_metrics']['no-chase'] == {'eligible': 2, 'answered': 2, 'yes': 1}
+    assert rev['previous_metrics']['waited_confirmation'] == {'eligible': 1, 'answered': 1, 'yes': 0}
+    assert len(rev['setup_scorecard']) == 1
+    assert rev['setup_scorecard'][0]['id'] == 'ny-open'
+    assert rev['setup_scorecard'][0]['net_pnl'] == 400.0
+    assert rev['setup_scorecard'][0]['win_rate'] == 50.0
+    assert rev['setup_scorecard'][0]['top_leak'] in ('waited_confirmation', 'exit_followed', 'no-chase')
+
+
+def test_playbook_setup_images_upload_promote_delete_and_isolation(draft, monkeypatch, tmp_path):
+    client, app, state = draft
+    monkeypatch.setattr(playbook, 'OWNER_FILE', tmp_path / 'absent.json')
+    login(client, state)
+    assert client.put(URL, json={
+        'revision': 0,
+        'book': {'setups': [{'id': 'sweep', 'title': 'NY Sweep'}]},
+    }).status_code == 200
+
+    # Reject injecting unowned image IDs via PUT.
+    assert client.put(URL, json={
+        'revision': 1,
+        'book': {'setups': [{'id': 'sweep', 'title': 'NY Sweep', 'images': [{'id': 'e' * 32}]}]},
+    }).status_code == 422
+
+    # Direct upload compresses to WebP and proxies back securely.
+    up = client.post(
+        URL + '/setups/sweep/images',
+        files={'file': ('chart.png', picture(), 'image/png')},
+        data={'caption': 'Textbook sweep', 'kind': 'example'},
+    )
+    assert up.status_code == 200
+    img_id = up.json()['image']['id']
+    assert up.json()['revision'] == 2
+    img_resp = client.get(URL + f'/images/{img_id}')
+    assert img_resp.status_code == 200
+    assert img_resp.headers['content-type'] == 'image/webp'
+    assert img_resp.content.startswith(b'RIFF')
+
+    # Promote a Journal screenshot into the Playbook setup as an independent copy.
+    assert client.put('/api/journal/2026-07-01', json={'notes': 'Chart day'}).status_code == 200
+    j_up = client.post('/api/journal/2026-07-01/images', files={'file': ('j.png', picture(), 'image/png')})
+    assert j_up.status_code == 200
+    j_img_id = j_up.json()['images'][0]['id']
+    promoted = client.post(
+        URL + '/setups/sweep/images/from-journal',
+        json={'day': '2026-07-01', 'image_id': j_img_id, 'caption': 'Real fill', 'kind': 'invalidation'},
+    )
+    assert promoted.status_code == 200
+    p_id = promoted.json()['image']['id']
+    assert p_id != j_img_id
+    assert client.get(URL + f'/images/{p_id}').status_code == 200
+
+    # Another member cannot read owner's setup screenshots.
+    client.post('/api/logout')
+    login(client, state, 'other@example.com', 'other-sub')
+    assert client.get(URL + f'/images/{img_id}').status_code == 404
+
+    # Owner deletes one image and verifies file cleanup.
+    client.post('/api/logout')
+    login(client, state)
+    local_file = app.state.image_storage.playbook_local_path('owner', img_id)
+    assert local_file.is_file()
+    deleted = client.delete(URL + f'/setups/sweep/images/{img_id}')
+    assert deleted.status_code == 200
+    assert not local_file.is_file()
+    assert client.get(URL + f'/images/{img_id}').status_code == 404
+
+
+def test_playbook_coach_context_fed_to_primax(draft, monkeypatch, tmp_path):
+    client, _, state = draft
+    monkeypatch.setattr(playbook, 'OWNER_FILE', tmp_path / 'absent.json')
+    captured = []
+    monkeypatch.setitem(COACH_PROVIDERS, ai_coach.NAME, lambda brief: (captured.append(brief), '### Audit')[1])
+    monkeypatch.setattr('webapp.app.load_extensions', lambda folder: {})
+
+    login(client, state)
+    assert client.put(URL, json={
+        'revision': 0,
+        'book': {
+            'hero': {'title': 'Patience pays'},
+            'setups': [{
+                'id': 'sweep', 'title': 'NY Open Sweep',
+                'trigger': 'Wait for 1m displacement close',
+                'invalidation': 'Close beyond sweep wick',
+            }],
+        },
+    }).status_code == 200
+    assert client.put('/api/journal/2026-08-03', json={
+        'plan_followed': 'No',
+        'trades': [{
+            'id': '9' * 32, 'symbol': 'NQ', 'playbook_setup': 'sweep',
+            'waited_confirmation': 'No', 'stop_placed': 'Yes',
+        }],
+    }).status_code == 200
+
+    res = client.post('/api/journal/coach?day=2026-08-03', json={'question': 'Audit my execution'})
+    assert res.status_code == 200
+    ctx = captured[0]['playbook_context']
+    assert ctx['day_plan_followed'] == 'No'
+    assert ctx['matched_setups'][0]['title'] == 'NY Open Sweep'
+    assert ctx['matched_setups'][0]['trigger'] == 'Wait for 1m displacement close'
+    assert ctx['trade_playbook_audits'][0]['checks']['Waited for confirmation'] == 'No'

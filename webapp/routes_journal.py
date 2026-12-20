@@ -28,7 +28,7 @@ from starlette.concurrency import run_in_threadpool
 
 from core.models import Account
 from core.registry import COACH_PROVIDERS, load_extensions
-from . import compound_edge, daily_journal, journal_preferences, journal_replay, primax_memory
+from . import compound_edge, daily_journal, journal_preferences, journal_replay, playbook, primax_memory
 from .image_storage import StorageUnavailable
 from .mail_delivery import send_gmail
 from .schemas import DailyEntry, JournalAccount, JournalAccountPresets, JournalFundedSetup, JournalTradeLink
@@ -341,30 +341,41 @@ def mount(app, config, workspace, check_write, db):
             exclude_day=journal_day,
             limit=4,
         )
-        markdown = provider(
-            {
-                "database": database,
-                "account": account,
-                "trader_name": matches[0] if len(matches) == 1 else "Trader",
-                "notes": (
-                    f'Journal date: {journal_day}\nDid you trade today? '
-                    f'{entry.get("traded_today") or "Not recorded"}\n{notes}'
-                ),
-                "question": asked,
-                "history": [turn.model_dump() for turn in (history or [])],
-                "recalled_memories": recalled,
-                "journal_trades": [
-                    {
-                        field: str(trade.get(field) or "")[:220] if field != "net_pnl" else trade.get(field)
-                        for field in ("symbol", "direction", "strategy", "outcome", "net_pnl", "notes")
-                    }
-                    for trade in entry["trades"]
-                    if account_id is None or trade.get("account_id") == account_id
-                ][:6],
-                "image_ids": [image["id"] for image in entry["images"]],
-                "read_image": lambda image_id: app.state.image_storage.read(member["key"], journal_day, image_id),
-            }
+        selected_trades = [
+            trade
+            for trade in entry["trades"]
+            if account_id is None or trade.get("account_id") == account_id
+        ][:6]
+        playbook_ctx = playbook.coach_context(
+            database,
+            entry,
+            selected_trades,
+            seed=(member["key"] == "owner"),
         )
+        brief = {
+            "database": database,
+            "account": account,
+            "trader_name": matches[0] if len(matches) == 1 else "Trader",
+            "notes": (
+                f'Journal date: {journal_day}\nDid you trade today? '
+                f'{entry.get("traded_today") or "Not recorded"}\n{notes}'
+            ),
+            "question": asked,
+            "history": [turn.model_dump() for turn in (history or [])],
+            "recalled_memories": recalled,
+            "journal_trades": [
+                {
+                    field: str(trade.get(field) or "")[:220] if field != "net_pnl" else trade.get(field)
+                    for field in ("symbol", "direction", "strategy", "outcome", "net_pnl", "notes")
+                }
+                for trade in selected_trades
+            ],
+            "image_ids": [image["id"] for image in entry["images"]],
+            "read_image": lambda image_id: app.state.image_storage.read(member["key"], journal_day, image_id),
+        }
+        if playbook_ctx:
+            brief["playbook_context"] = playbook_ctx
+        markdown = provider(brief)
         reply = {"markdown": markdown}
         if recalled:
             reply["memories"] = [
