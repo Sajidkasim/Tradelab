@@ -362,7 +362,7 @@ export const STARTER_BOOK = {
       invalidation: "Full 5m candle close back through the gap midpoint against the trade.",
       target: "Full gap fill (fade) or expansion past overnight high/low (continuation).",
       management: "Scale half at 1.5R–2R and trail behind 5m swing pivots.",
-      example: "Use the Opening Gap calculator under Plan a session to log exact 25/50/75% levels.",
+      example: "Use the Opening Gap calculator in the Journal planning tools to log exact 25/50/75% levels.",
       lab_strategy: "",
       frame_id: "starter-tf-1",
       checklist: [

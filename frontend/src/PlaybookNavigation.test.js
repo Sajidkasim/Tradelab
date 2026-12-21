@@ -64,12 +64,13 @@ describe("Playbook navigation", () => {
     for (const name of [
       "Trading plan",
       "Setups",
-      "Plan a session",
       "KPIs & lessons",
       "Research notes",
     ]) {
       expect(html).toContain('aria-label="' + name.replace("&", "&amp;") + '"');
     }
+    expect(html).not.toContain("Plan a session");
+    expect(html).toContain('aria-label="Open Journal"');
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
   });
 

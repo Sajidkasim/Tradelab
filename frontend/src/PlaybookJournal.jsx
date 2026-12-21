@@ -398,7 +398,7 @@ export function Session({ map }) {
   return (
     <>
       <div className="pb-row pb-session-head">
-        <h2>Plan a session</h2>
+        <h2>Journal planning tools</h2>
         <label>
           Journal date
           <input

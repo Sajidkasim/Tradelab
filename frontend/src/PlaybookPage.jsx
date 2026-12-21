@@ -756,13 +756,6 @@ function Setups() {
               </div>
               <span className="pb-card-actions">
                 <Edit group="setups" item={current} />
-                <button
-                  type="button"
-                  className="pb-btn pb-primary"
-                  onClick={() => go("session", current.id)}
-                >
-                  Plan this setup <ArrowRight size={15} />
-                </button>
               </span>
             </div>
 
@@ -1063,7 +1056,7 @@ function Desk() {
   const [initialQuery] = useState(() => new URLSearchParams(location.search));
   const [hasExplicitDay] = useState(() => validDay(initialQuery.get("day")));
   const [tab, setTab] = useState(() =>
-    Object.hasOwn(tabs, initialQuery.get("tab")) ? initialQuery.get("tab") : "plan",
+    initialQuery.get("tab") === "session" || Object.hasOwn(tabs, initialQuery.get("tab")) ? initialQuery.get("tab") : "plan",
   );
   const [day, setDay] = useState(() =>
     validDay(initialQuery.get("day")) ? initialQuery.get("day") : nyDay(),
@@ -1171,7 +1164,6 @@ function Desk() {
     setOrganising(false);
     setTab(next);
     // The setup library displays the first setup when there is no explicit selection.
-    // Only carry that context into planning. KPI reviews still default to all setups.
     const setups = data.book.setups;
     if (tab === "setups") {
       lastSetup.current = setups.find((s) => s.id === setup)?.id || setups[0]?.id || "";
@@ -1179,8 +1171,6 @@ function Desk() {
     if (next === "setups") {
       const requested = id || setup || lastSetup.current;
       setSetup(setups.some((s) => s.id === requested) ? requested : "");
-    } else if (next === "session" && tab === "setups") {
-      setSetup(id || lastSetup.current);
     } else {
       setSetup(id);
     }

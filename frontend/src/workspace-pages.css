@@ -500,7 +500,7 @@
 @media(max-width:920px){
   .pb-page .pb-split,.pb-page .pb-catalog{grid-template-columns:minmax(0,1fr)}
   .pb-page .wp-main .pb-back-top,.pb-page .pb-count{display:none}
-  .pb-page .wp-main .pb-nav{width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,auto))}
+  .pb-page .wp-main .pb-nav{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,auto))}
   .pb-page .wp-main .pb-nav button{padding:9px 5px}
   .pb-page .wp-main .pb-library:not(.is-organising){display:none}
   .pb-page .wp-main .pb-library{position:static}
@@ -515,7 +515,7 @@
 @media(max-width:780px){
   .pb-page .wp-main{padding-top:20px;gap:16px}
   .pb-page .pb-dock{margin-top:-3px}
-  .pb-page .wp-main .pb-nav{grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
+  .pb-page .wp-main .pb-nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
   .pb-page .wp-main .pb-nav button{font-size:12px;flex-direction:column;gap:4px;padding:7px 2px;line-height:1.3}
   .pb-page .pb-nav .pb-long,.pb-page .pb-tools .pb-arrange span,.pb-page .pb-title span{display:none}
   .pb-page .pb-nav .pb-compact{display:inline}
@@ -576,8 +576,7 @@
   .pb-page .wp-main .pb-modal .pb-btn{padding:8px 10px}
 }
 @media(max-width:365px){
-  .pb-page .wp-main .pb-tools .pb-journal{display:none}
-  .pb-page .wp-main .pb-nav{grid-template-columns:.82fr 1fr 1.05fr .9fr 1.23fr}
+  .pb-page .wp-main .pb-nav{grid-template-columns:.82fr 1fr .9fr 1.23fr}
   .pb-page .wp-main .pb-nav button{font-size:10.5px}
   .pb-page .pb-detail .pb-setup-stats{grid-template-columns:1fr 1fr}
   .pb-page .pb-clock-bar{padding:9px;gap:5px}
