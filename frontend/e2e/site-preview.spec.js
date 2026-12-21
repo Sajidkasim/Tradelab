@@ -328,7 +328,11 @@ test('Playbook opens the setup editor and the Journal review on desktop and mobi
   await page.setViewportSize({width:390,height:844});
   await sections.getByRole('button',{name:'KPIs & lessons'}).click();
   await expect(page.getByRole('heading',{name:'Journal lessons'})).toBeVisible();
-  await sections.getByRole('button',{name:'Plan a session'}).click();
+  await expect(page.getByRole('button',{name:'Plan a session'})).toHaveCount(0);
+  const journal = page.getByRole('link',{name:'Open Journal',exact:true}).first();
+  await expect(journal).toHaveAttribute('href','/journal?day=2025-01-07');
+  await journal.click();
+  await page.getByRole('link',{name:/Open planning tools/}).click();
   await expect(page.getByRole('heading',{name:'Session plan',exact:true})).toBeVisible();
   const plan = page.getByRole('textbox',{name:'Journal plan',exact:true});
   await expect(plan).toBeVisible();
@@ -336,7 +340,7 @@ test('Playbook opens the setup editor and the Journal review on desktop and mobi
   await expect(page.getByRole('button',{name:'Save to Journal',exact:true})).toBeEnabled();
 });
 
-test('Playbook keeps the selected setup in view and carries it into session planning', async ({page}) => {
+test('Playbook keeps the selected setup in view when switching between sections', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.route('**/api/personal-playbook', async route => {
     const response = await route.fetch();
@@ -356,8 +360,7 @@ test('Playbook keeps the selected setup in view and carries it into session plan
   await expect(page.getByLabel('Selected setup', {exact: true})).toHaveValue('example-1');
   await page.getByRole('button', {name: 'Next setup'}).click();
   await expect(page.getByText('Confirmation for Pullback')).toBeInViewport();
-  await sections.getByRole('button', {name: 'Plan a session'}).click();
-  await expect(page.getByRole('combobox', {name: 'Setup', exact: true})).toHaveValue('example-2');
+  await sections.getByRole('button', {name: 'Trading plan'}).click();
   await sections.getByRole('button', {name: 'Setups'}).click();
   await expect(page.getByLabel('Selected setup', {exact: true})).toHaveValue('example-2');
   await page.setViewportSize({width: 320, height: 720});

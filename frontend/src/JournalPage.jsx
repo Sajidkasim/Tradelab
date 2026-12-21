@@ -991,7 +991,7 @@ export default function JournalPage({theme = 'light'}) {
               </div>
             </div>
             <h3>{current.title}</h3>
-            {section === 'plan' && <a className="pj-playbook-link" href={'/playbook?tab=session&day=' + day}>Plan this session in Playbook ↗</a>}
+            {section === 'plan' && <a className="pj-playbook-link" href={'/playbook?tab=session&day=' + day}>Open planning tools ↗</a>}
             {section === 'lesson' && <a className="pj-playbook-link" href={'/playbook?tab=review&day=' + day}>View lessons and KPIs in Playbook ↗</a>}
             <textarea aria-label={current.label} value={entry[section]} maxLength={section === 'notes' ? 20000 : 12000} placeholder={current.placeholder} onChange={e => edit(section, e.target.value)} disabled={busy}/>
             <div className="pt-writing-footer">

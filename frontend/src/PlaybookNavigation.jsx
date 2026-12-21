@@ -7,7 +7,6 @@ import {
   ArrowDownUp,
   ArrowUp,
   ArrowUpRight,
-  CalendarDays,
   ChartNoAxesCombined,
   Files,
   Lightbulb,
@@ -25,7 +24,6 @@ import { STARTER_BOOK } from "./playbook";
 export const tabs = {
   plan: ["Trading plan", BookOpen, "Plan"],
   setups: ["Setups", Files, "Setups"],
-  session: ["Plan a session", CalendarDays, "Session"],
   review: ["KPIs & lessons", ChartNoAxesCombined, "KPIs"],
   research: ["Research notes", Lightbulb, "Research"],
 };
@@ -75,17 +73,6 @@ export function PlaybookHeader({ tab, setOrganising }) {
             <BookOpen size={16} />
             <span>Journal</span> <ArrowUpRight size={14} />
           </a>
-          {tab !== "session" && (
-            <button
-              type="button"
-              className="pb-btn pb-primary"
-              onClick={() => go("session")}
-            >
-              <span>Plan a session</span>
-              <span className="pb-compact">Prepare</span>
-              <ArrowRight size={15} />
-            </button>
-          )}
         </div>
       </header>
       <div className="pb-dock">
