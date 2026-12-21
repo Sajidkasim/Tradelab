@@ -239,7 +239,7 @@ test('Lab uses the Primus loading logo and exposes its theme button on desktop a
 test('navigation order and Journal account management', async ({page}) => {
   await page.goto(origin + '/journal');
   const nav = page.getByRole('navigation', {name: 'Primus navigation'});
-  await expect(nav.getByRole('link')).toHaveText(['Journal', 'Strategy Lab', 'Playbook', 'Mindset', 'Learn', 'The Matrix']);
+  await expect(nav.getByRole('link')).toHaveText(['Journal', 'Playbook', 'Strategy Lab', 'Backtesting', 'Mindset', 'Learn', 'The Matrix']);
   await expect(nav.getByRole('button', {name: /glossary/i})).toHaveCount(0);
   await page.getByRole('tab', {name: 'Accounts', exact: true}).click();
   await page.getByRole('button', {name: 'Add account', exact: true}).click();
@@ -395,8 +395,9 @@ test('Strategy Lab preserves research through replay and opens the right source 
   const draft = page.getByRole('dialog',{name:'New backtesting session'});
   await expect(draft.getByLabel('Session name')).toHaveValue('Reversal at key level');
   await draft.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(page.getByRole("heading", {name:"Backtesting", exact:true})).toBeVisible();
   await expect(nav.getByRole('link',{name:'Backtesting'})).toHaveAttribute('aria-current','page');
-  await expect(page.getByRole('navigation',{name:'Primus navigation'}).getByRole('link',{name:'Strategy Lab'})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('navigation',{name:'Primus navigation'}).getByRole('link',{name:'Backtesting'})).toHaveAttribute('aria-current','page');
   const library = page.getByRole('region',{name:'Saved backtesting sessions'});
   await library.getByLabel('Search sessions').fill('NQ');
   await expect(library.getByRole('article')).toHaveCount(1);

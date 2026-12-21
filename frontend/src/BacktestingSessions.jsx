@@ -332,7 +332,7 @@ export default function BacktestingSessions({theme,onThemeToggle}) {
     disabled={busy||(!dataEnd&&cursor===active.session.last_cursor&&!active.session.next_day&&!closeFrame.position.partial_target)} onClose={()=>setCloseTicket(false)} onAction={action}/>}</>;
  }
 
- return <div className="pt-site bt-session-site"><PrimusHeader active="lab"/><main className="pt-wrap bt-sessions-page lab-replay-page">
+ return <div className="pt-site bt-session-site"><PrimusHeader active="backtesting"/><main className="pt-wrap bt-sessions-page lab-replay-page">
   <LabWorkspaceBar view="backtesting" onNewSession={newSession} disabled={!listing||busy}/>
   {error&&!form&&<Notice error>{error} <Button onClick={()=>{setError('');setRetryOpening(n=>n+1)}}>Retry loading</Button></Notice>}
   {!listing?<p role="status">Loading your sessions…</p>:<ReplayLibrary

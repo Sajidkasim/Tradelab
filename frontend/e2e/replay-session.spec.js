@@ -108,7 +108,7 @@ test('create, replay, scale out of two contracts, place/cancel a limit and resum
  const savedClock=await page.getByLabel('Replay time',{exact:true}).textContent();
  await page.screenshot({path:testInfo.outputPath('replay-order-workspace.png')});
  await page.getByRole('link',{name:'Back to sessions',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Your practice desk.',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Backtesting',exact:true})).toBeVisible();
  const card=page.locator('.bt-session-card').filter({hasText:'Morning practice'});
  await expect(card).toContainText('Start $10,000.00');
  let releaseResume;
@@ -474,7 +474,7 @@ test('delete all drawings confirms once and preserves the simulated position and
 
 test('selected and all sessions can be permanently deleted with exact confirmation',async({page})=>{
  await page.goto('http://127.0.0.1:8119/backtesting');
- await expect(page.getByRole('heading',{name:'Your practice desk.'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Backtesting'})).toBeVisible();
  await expect(page.getByText('Historical data', {exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'New session',exact:true})).toBeEnabled();
  await expect(page.locator('.bt-sessions-footer').getByRole('button',{name:'Give feedback'})).toBeVisible();

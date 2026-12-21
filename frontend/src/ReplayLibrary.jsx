@@ -73,7 +73,7 @@ export default function ReplayLibrary({
       <section className="lab-replay-intro">
         <ReplayIllustration />
         <div>
-          <h2>Your practice desk.</h2>
+          <h2>Backtesting</h2>
           <p>
             {setup ? (
               <>

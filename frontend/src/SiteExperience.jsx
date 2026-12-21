@@ -1,9 +1,10 @@
 import React, { lazy, Suspense, createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
-  ArrowUpRight, ArrowRight, BookOpen, Brain, Compass, FlaskConical,
+  ArrowUpRight, ArrowRight, CandlestickChart, ClipboardList, BookOpen, Brain, Compass, FlaskConical,
   NotebookPen, Menu as MenuIcon, X, ChevronDown, Moon, Sun, Search,
 } from 'lucide-react';
 import compass from '../../assets/primus-compass.png';
+import { replayEnabled } from './paths';
 import LearningTrail from './LearningTrail';
 import WorkspaceResume from './WorkspaceResume';
 import PrimusSignIn from './PrimusSignIn';
@@ -83,7 +84,14 @@ export function PrimusHeader({ active = 'home', actions, theme, onThemeToggle })
   }
 
   const warm = (href) => () => prefetchRoute(href, api);
-  const showMobileDock = active !== 'home' && active !== 'backtesting';
+  const showMobileDock = active !== 'home';
+  const dockItems = replayEnabled() ? [
+    MOBILE_DOCK_ITEMS[0],
+    { id: 'playbook', label: 'Playbook', href: '/playbook', icon: ClipboardList },
+    MOBILE_DOCK_ITEMS[2],
+    { id: 'backtesting', label: 'Backtest', href: '/backtesting', icon: CandlestickChart },
+    MOBILE_DOCK_ITEMS[1],
+  ] : MOBILE_DOCK_ITEMS;
 
   return <>
     <header className={`pt-header ${actions ? 'has-tools' : ''}`}>
@@ -94,8 +102,9 @@ export function PrimusHeader({ active = 'home', actions, theme, onThemeToggle })
         onKeyDown={(event) => { if (event.key === 'Escape') { setOpen(false); event.currentTarget.previousElementSibling?.focus(); } }}
         className={open ? 'is-open' : ''} aria-label="Primus navigation">
         <a className="pt-nav-primary" href="/journal" data-slide-value="journal" onMouseEnter={warm('/journal')} onFocus={warm('/journal')} aria-current={active === 'journal' ? 'page' : undefined}>Journal</a>
+        <a className="pt-nav-primary" href="/playbook" data-slide-value="playbook" onMouseEnter={warm('/playbook')} onFocus={warm('/playbook')} aria-current={active === 'playbook' ? 'page' : undefined}>Playbook</a>
         <a className="pt-nav-primary" href="/lab" data-slide-value="lab" onMouseEnter={warm('/lab')} onFocus={warm('/lab')} aria-current={active === 'lab' ? 'page' : undefined}>Strategy Lab</a>
-        <a href="/playbook" data-slide-value="playbook" onMouseEnter={warm('/playbook')} onFocus={warm('/playbook')} aria-current={active === 'playbook' ? 'page' : undefined}>Playbook</a>
+        {replayEnabled() && <a className="pt-nav-primary" href="/backtesting" data-slide-value="backtesting" onMouseEnter={warm('/backtesting')} onFocus={warm('/backtesting')} aria-current={active === 'backtesting' ? 'page' : undefined}>Backtesting</a>}
         <hr className="pt-mobile-nav-divider" />
         <a href="/mindset" data-slide-value="mindset" onMouseEnter={warm('/mindset')} onFocus={warm('/mindset')} aria-current={active === 'mindset' ? 'page' : undefined}>Mindset</a>
         <a href="/learn" data-slide-value="learn" onMouseEnter={warm('/learn')} onFocus={warm('/learn')} aria-current={active === 'learn' ? 'page' : undefined}>
@@ -119,7 +128,7 @@ export function PrimusHeader({ active = 'home', actions, theme, onThemeToggle })
     {showMobileDock && (
       <SlidingSelection as="nav" className="primus-mobile-dock" aria-label="Mobile workspace bar"
         value={active} transitionKey="mobile-dock">
-        {MOBILE_DOCK_ITEMS.map(({ id, label, href, icon: Icon }) => (
+        {dockItems.map(({ id, label, href, icon: Icon }) => (
           <a key={id} href={href} data-slide-value={id} onMouseEnter={warm(href)} onFocus={warm(href)} aria-current={active === id ? 'page' : undefined}>
             <Icon size={17} strokeWidth={1.75} aria-hidden="true" />
             <span>{label}</span>
