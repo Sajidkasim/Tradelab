@@ -327,6 +327,11 @@ test('Playbook opens the setup editor and the Journal review on desktop and mobi
   await editor.getByRole('button',{name:'Close editor'}).click();
   await page.setViewportSize({width:390,height:844});
   await sections.getByRole('button',{name:'KPIs & lessons'}).click();
+  const views = page.getByRole('group',{name:'Review view'});
+  await views.getByRole('button',{name:'Accounts'}).click();
+  await expect(page.getByRole('link',{name:'Manage in Journal'})).toHaveAttribute('href','/journal?view=accounts');
+  await views.getByRole('button',{name:'Lessons'}).click();
+  await page.getByText(/Session reflections ·/).click();
   await expect(page.getByRole('heading',{name:'Journal lessons'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Plan a session'})).toHaveCount(0);
   const journal = page.getByRole('link',{name:'Open Journal',exact:true}).first();

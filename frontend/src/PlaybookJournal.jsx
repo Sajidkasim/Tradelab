@@ -2,7 +2,6 @@ import React, { useEffect, useState, useRef, useCallback } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
-  ArrowDown,
   BookOpen,
   Calculator,
   Timer,
@@ -16,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import { Performance, Accounts, Lessons } from "./PlaybookPerformance";
 import { api } from "./api";
 import { getCached, setCached } from "./routeCache";
 import { money } from "./format";
@@ -828,7 +828,8 @@ function SetupScorecard({ scorecard, setups, activeSetup, onSelect, labelMap }) 
   );
 }
 
-export function Review() {
+export function Review({ accountId, setAccountId }) {
+  const [view, setView] = useState("Performance");
   const { day, setDay, setup, setSetup, book, edit, save } = useBook();
   const [period, setPeriod] = useState("Year");
   const [data, setData] = useState(null);
@@ -845,6 +846,7 @@ export function Review() {
     show(10);
     showLessons(6);
     const qs = new URLSearchParams({ start, end });
+    if (accountId) qs.set("account_id", accountId);
     if (setup) qs.set("setup", setup);
     api("/personal-playbook/review?" + qs, { signal: controller.signal })
       .then((result) => {
@@ -854,7 +856,9 @@ export function Review() {
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [start, end, setup]);
+  }, [start, end, setup, accountId, book]);
+
+  const account = data?.accounts.find(a => String(a.id) === accountId);
 
   const customChecks = book.checks || [];
   const labelMap = {
@@ -882,26 +886,11 @@ export function Review() {
   return (
     <>
       <section className="pb-stack pb-analysis">
-        <div className="pb-row pb-analysis-head">
-          <h2>Execution KPIs</h2>
-          <div className="pb-row">
-            <button
-              type="button"
-              className="pb-btn"
-              onClick={() => edit("checks")}
-            >
-              <Plus size={15} /> Add custom check
-            </button>
-            <button
-              type="button"
-              className="pb-btn"
-              onClick={() => edit("goals", book.goals)}
-            >
-              <Pencil size={15} />
-              Edit targets
-            </button>
-          </div>
-        </div>
+        <SlidingSelection className="pb-period pr-tabs" role="group" aria-label="Review view" value={view}>
+          {["Performance", "Accounts", "Lessons"].map(name =>
+            <button key={name} type="button" data-slide-value={name} aria-pressed={view === name}
+              onClick={() => setView(name)}>{name}</button>)}
+        </SlidingSelection>
         <div className="pb-filters">
           <SlidingSelection
             className="pb-period"
@@ -909,7 +898,7 @@ export function Review() {
             aria-label="Review period"
             value={period}
           >
-            {["Day", "Week", "Month", "Quarter", "Year"].map((p) => (
+            {["Day", "Week", "Month", "3 months", "Quarter", "Year"].map((p) => (
               <button
                 key={p}
                 type="button"
@@ -931,35 +920,134 @@ export function Review() {
               }}
             />
           </label>
-          <SetupPicker />
+          <label>Journal account
+            <select value={accountId} onChange={e => setAccountId(e.target.value)} disabled={!data}>
+              <option value="">All accounts</option>
+              {accountId && !account && <option value={accountId}>{data ? "Unavailable account" : "Loading…"}</option>}
+              {data?.accounts.map(a => <option value={a.id} key={a.id}>{a.name} · {a.type}</option>)}
+            </select>
+          </label>
+          {view !== "Accounts" && <SetupPicker />}
         </div>
-        <div className="pb-row pb-review-range">
-          <small>
-            {start} → {end} · {data?.trades.length ?? "…"} live Journal trades, including broker
-            replays. Backtests excluded.
-          </small>
-          {data && !error && (
-            <div className="pb-links">
-              {Boolean(data.setup_scorecard?.length) && (
-                <button type="button" onClick={() => jumpTo("pb-scorecard")}>
-                  Scorecard <ArrowDown size={13} />
-                </button>
-              )}
-              <button type="button" onClick={() => jumpTo("pb-lessons")}>
-                Lessons <ArrowDown size={13} />
-              </button>
-              <button type="button" onClick={() => jumpTo("pb-trades")}>
-                Trades <ArrowDown size={13} />
-              </button>
-            </div>
-          )}
-        </div>
+        <small>{start} → {end} · {view === "Accounts" ? "Evaluation outcomes by closing date" :
+          (data?.trades.length ?? "…") + " Journal trades · Backtests excluded"}</small>
         {error ? (
           <p role="alert">{error}</p>
         ) : !data ? (
           <p>Reading Journal…</p>
         ) : (
-          <>
+          accountId && !account ? <p>Choose an available Journal account.</p> :
+          view === "Accounts" ? <Accounts data={data} account={account} select={id => {
+            setAccountId(id); setSetup(""); setView("Performance");
+          }}/> : view === "Lessons" ? <>
+            <Lessons data={data} account={account}/>
+            <details className="pb-card pr-more">
+              <summary>Session reflections · {data.lessons.length}</summary>
+              <section className="pb-stack" id="pb-lessons" tabIndex={-1}>
+                <div className="pb-row">
+                  <h2>Journal lessons</h2>
+                  <input
+                    aria-label="Search lessons"
+                    type="search"
+                    placeholder="Search lessons"
+                    value={search}
+                    onChange={(e) => searchFor(e.target.value)}
+                  />
+                </div>
+                {!lessons.length && (
+                  <p className="pb-card">
+                    No matching lessons. Save a reflection under “After the
+                    session” in Journal to see it here.
+                  </p>
+                )}
+                {lessons.slice(0, count).map((l) => (
+                  <article key={l.day} className="pb-card pb-lesson-card">
+                    <div className="pb-row">
+                      <a href={"/journal?day=" + l.day + "&section=lesson"}>
+                        {l.day} ↗
+                      </a>
+                      <div className="pb-row">
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn-sm"
+                          onClick={() =>
+                            edit("plan", null, {
+                              title: "Journal · " + l.day,
+                              body: l.text.slice(0, 4000),
+                            })
+                          }
+                        >
+                          To plan
+                        </button>
+                        {book.setups.length > 0 && (
+                          <button
+                            type="button"
+                            className="pb-btn pb-btn-sm"
+                            title={`Append lesson to ${(book.setups.find((s) => s.id === setup) || book.setups[0]).title}`}
+                            onClick={() => appendLessonToSetup(l)}
+                          >
+                            To setup
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn-sm"
+                          onClick={() =>
+                            edit("studies", null, {
+                              title: `Study · ${l.day}`,
+                              method: l.text.slice(0, 4000),
+                              status: "Question",
+                            })
+                          }
+                        >
+                          To research
+                        </button>
+                      </div>
+                    </div>
+                    <p>{l.text}</p>
+                    {l.text.length > 4000 && (
+                      <small>
+                        Plan cards hold the first 4,000 characters. The full lesson stays here.
+                      </small>
+                    )}
+                  </article>
+                ))}
+                {lessons.length > count && (
+                  <button
+                    type="button"
+                    className="pb-btn"
+                    onClick={() => showLessons(count + 6)}
+                  >
+                    More lessons
+                  </button>
+                )}
+              </section>
+            </details>
+          </> : <>
+            <Performance data={data} account={account} setView={setView} day={day}/>
+            <details className="pb-card pr-more">
+              <summary>Rules, targets &amp; setup breakdown</summary>
+              <div className="pb-stack">
+        <div className="pb-row pb-analysis-head">
+          <h2>Execution KPIs</h2>
+          <div className="pb-row">
+            <button
+              type="button"
+              className="pb-btn"
+              onClick={() => edit("checks")}
+            >
+              <Plus size={15} /> Add custom check
+            </button>
+            <button
+              type="button"
+              className="pb-btn"
+              onClick={() => edit("goals", book.goals)}
+            >
+              <Pencil size={15} />
+              Edit targets
+            </button>
+          </div>
+        </div>
             <div className="pb-kpis" aria-label="Execution checks">
               {Object.entries(metrics).map(([key, label]) => {
                 const stat = data.metrics[key];
@@ -1067,86 +1155,10 @@ export function Review() {
               labelMap={labelMap}
             />
 
-            <div className="pb-split">
-              <section className="pb-stack" id="pb-lessons" tabIndex={-1}>
-                <div className="pb-row">
-                  <h2>Journal lessons</h2>
-                  <input
-                    aria-label="Search lessons"
-                    type="search"
-                    placeholder="Search lessons"
-                    value={search}
-                    onChange={(e) => searchFor(e.target.value)}
-                  />
-                </div>
-                {!lessons.length && (
-                  <p className="pb-card">
-                    No matching lessons. Save a reflection under “After the
-                    session” in Journal to see it here.
-                  </p>
-                )}
-                {lessons.slice(0, count).map((l) => (
-                  <article key={l.day} className="pb-card pb-lesson-card">
-                    <div className="pb-row">
-                      <a href={"/journal?day=" + l.day + "&section=lesson"}>
-                        {l.day} ↗
-                      </a>
-                      <div className="pb-row">
-                        <button
-                          type="button"
-                          className="pb-btn pb-btn-sm"
-                          onClick={() =>
-                            edit("plan", null, {
-                              title: "Journal · " + l.day,
-                              body: l.text.slice(0, 4000),
-                            })
-                          }
-                        >
-                          To plan
-                        </button>
-                        {book.setups.length > 0 && (
-                          <button
-                            type="button"
-                            className="pb-btn pb-btn-sm"
-                            title={`Append lesson to ${(book.setups.find((s) => s.id === setup) || book.setups[0]).title}`}
-                            onClick={() => appendLessonToSetup(l)}
-                          >
-                            To setup
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="pb-btn pb-btn-sm"
-                          onClick={() =>
-                            edit("studies", null, {
-                              title: `Study · ${l.day}`,
-                              method: l.text.slice(0, 4000),
-                              status: "Question",
-                            })
-                          }
-                        >
-                          To research
-                        </button>
-                      </div>
-                    </div>
-                    <p>{l.text}</p>
-                    {l.text.length > 4000 && (
-                      <small>
-                        Plan cards hold the first 4,000 characters. The full lesson stays here.
-                      </small>
-                    )}
-                  </article>
-                ))}
-                {lessons.length > count && (
-                  <button
-                    type="button"
-                    className="pb-btn"
-                    onClick={() => showLessons(count + 6)}
-                  >
-                    More lessons
-                  </button>
-                )}
-              </section>
+              </div>
+            </details>
+            <details className="pb-card pr-more">
+              <summary>Trade reviews · {data.trades.length}</summary>
               <section className="pb-card pb-index" id="pb-trades" tabIndex={-1}>
                 <h2>Trade reviews</h2>
                 {!data.trades.length && <p>No Journal trades for this selection.</p>}
@@ -1192,6 +1204,7 @@ export function Review() {
                           (t.setup ? "Previous setup" : "Unassigned")}
                         {t.strategy ? ` · ${t.strategy}` : ""}
                       </small>
+                      <small>Initial risk {t.risk_amount == null ? "unknown" : "$" + t.risk_amount} · Limit {t.cap == null ? "unset" : "$" + t.cap} · {t.within_limit == null ? "Unverified" : t.within_limit ? "Within limit" : "Over limit"}</small>
                       <p className={missedLabels.length ? "pb-review-miss" : ""}>
                         {missedLabels.length
                           ? missedLabels.map((l) => `${l} · No`).join(" · ")
@@ -1212,7 +1225,7 @@ export function Review() {
                   </button>
                 )}
               </section>
-            </div>
+            </details>
           </>
         )}
       </section>

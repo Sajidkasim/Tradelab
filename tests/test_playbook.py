@@ -286,3 +286,36 @@ def test_playbook_coach_context_fed_to_primax(draft, monkeypatch, tmp_path):
     assert ctx['matched_setups'][0]['title'] == 'NY Open Sweep'
     assert ctx['matched_setups'][0]['trigger'] == 'Wait for 1m displacement close'
     assert ctx['trade_playbook_audits'][0]['checks']['Waited for confirmation'] == 'No'
+
+
+def test_review_uses_journal_accounts_and_dated_risk(draft):
+    client, _, state = draft
+    login(client, state)
+    ids = []
+    for name, status in [('one', 'blown'), ('two', 'active')]:
+        row = client.post('/api/journal-accounts', json={
+            'name': name, 'account_type': 'Eval', 'starting_balance': 50000, 'status': status,
+            'fee_paid': 50, 'closed_at': '2026-05-12' if status == 'blown' else None})
+        assert row.status_code == 201
+        ids.append(row.json()['id'])
+    limits = [{'account_id': ids[0], 'day': '2026-05-01', 'amount': 100},
+              {'account_id': ids[0], 'day': '2026-05-06', 'amount': 200}]
+    assert client.put(URL, json={'revision': 0, 'book': {'risk_limits': limits}}).is_success
+    for i, accounts in enumerate([ids, ids[:1], ids[1:]], 5):
+        card = {'id': str(i)*32, 'account_ids': accounts, 'risk_amount': 150, 'net_pnl': -10,
+                'waited_confirmation': 'No'}
+        assert client.put(f'/api/journal/2026-05-0{i}', json={'lesson': str(i), 'trades': [card]}).is_success
+    url = URL + '/review?start=2026-05-01&end=2026-05-31'
+    all_data = client.get(url).json()
+    assert all_data['performance']['net'] == -30
+    assert all_data['performance']['checked'] == 1
+    first = client.get(url + f'&account_id={ids[0]}').json()
+    assert first['portfolio']['failed'] == 1 and first['portfolio']['net'] == -50
+    assert first['performance']['checked'] == 2 and first['performance']['within'] == 1
+    assert first['performance']['drawdown'] == 20
+    assert first['insights'][0]['title'] == 'Early entries'
+    assert [l['text'] for l in first['lessons']] == ['6', '5']
+    second = client.get(url + f'&account_id={ids[1]}').json()
+    assert second['performance']['checked'] == 0
+    assert second['portfolio']['failed'] == 0
+    assert [l['text'] for l in second['lessons']] == ['7', '5']

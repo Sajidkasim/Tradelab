@@ -270,6 +270,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
                 <div className="pj-account-title">
                   <span className={`pj-acct-dot is-${st}`} aria-hidden="true"/>
                   <strong>{account.name}</strong>
+                  <a href={"/playbook?tab=review&account=" + account.id} aria-label={"Review " + account.name + " in Playbook"}>Playbook ↗</a>
                   {account.firm && <span className="pj-acct-firm">{account.firm}</span>}
                 </div>
                 <small>

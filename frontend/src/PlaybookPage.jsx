@@ -985,7 +985,7 @@ function Transfer() {
       }
       const ok = await askConfirm({
         title: "Replace your Playbook?",
-        message: `Replace your Playbook with ${parsed.plan.length} plan cards and ${parsed.setups.length} setups? Export a backup first if you want to keep your current version. Journal entries stay unchanged.`,
+        message: `Replace your Playbook with ${parsed.plan.length} plan cards and ${parsed.setups.length} setups? Export a backup first if you want to keep your current version. Journal entries and account risk limits stay unchanged.`,
         confirmLabel: "Import Playbook",
         danger: true,
       });
@@ -996,6 +996,7 @@ function Transfer() {
       );
       const sanitized = {
         ...parsed,
+        risk_limits: book.risk_limits || [],
         setups: parsed.setups.map((s) => ({
           ...s,
           images: Array.isArray(s.images)
@@ -1054,6 +1055,8 @@ function Transfer() {
 
 function Desk() {
   const [initialQuery] = useState(() => new URLSearchParams(location.search));
+  const [accountId, setAccountId] = useState(() =>
+    /^[1-9][0-9]{0,14}$/.test(initialQuery.get("account") || "") ? initialQuery.get("account") : "");
   const [hasExplicitDay] = useState(() => validDay(initialQuery.get("day")));
   const [tab, setTab] = useState(() =>
     initialQuery.get("tab") === "session" || Object.hasOwn(tabs, initialQuery.get("tab")) ? initialQuery.get("tab") : "plan",
@@ -1143,8 +1146,9 @@ function Desk() {
   useEffect(() => {
     const params = new URLSearchParams({ tab, day });
     if (setup) params.set("setup", setup);
+    if (accountId) params.set("account", accountId);
     history.replaceState(history.state, "", "/playbook?" + params);
-  }, [tab, day, setup]);
+  }, [tab, day, setup, accountId]);
 
   async function go(next, id = "") {
     if (next === tab) {
@@ -1280,7 +1284,7 @@ function Desk() {
         ) : tab === "session" ? (
           <Session map={<SessionMap />} />
         ) : tab === "review" ? (
-          <Review />
+          <Review accountId={accountId} setAccountId={setAccountId}/>
         ) : (
           <Studies />
         )}

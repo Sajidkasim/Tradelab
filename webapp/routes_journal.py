@@ -344,7 +344,7 @@ def mount(app, config, workspace, check_write, db):
         selected_trades = [
             trade
             for trade in entry["trades"]
-            if account_id is None or trade.get("account_id") == account_id
+            if account_id is None or account_id in daily_journal.card_accounts(trade)
         ][:6]
         playbook_ctx = playbook.coach_context(
             database,

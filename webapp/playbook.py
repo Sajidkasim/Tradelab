@@ -15,6 +15,7 @@ from core import edge
 from . import daily_journal, journal_preferences
 from .image_storage import StorageUnavailable
 from .schemas import StrictModel
+from .playbook_review import summarize
 
 KEY = 'primus_personal_playbook_v1'
 OWNER_FILE = Path(__file__).resolve().parents[1] / 'data/private/playbook-owner.json'
@@ -113,7 +114,14 @@ class Study(StrictModel):
     status: Literal['Question', 'In review', 'Reviewed', 'Parked'] = 'Question'
 
 
+class RiskLimit(StrictModel):
+    account_id: int = Field(gt=0)
+    day: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
+    amount: float | None = Field(ge=0.01, le=1e10, allow_inf_nan=False)
+
+
 class Book(StrictModel):
+    risk_limits: list[RiskLimit] = Field(default_factory=list, max_length=1000)
     hero: Hero = Field(default_factory=Hero)
     plan: list[Section] = Field(default_factory=list, max_length=80)
     prompts: list[Section] = Field(default_factory=list, max_length=40)
@@ -127,6 +135,10 @@ class Book(StrictModel):
 
     @model_validator(mode='after')
     def validate_book(self):
+        for item in self.risk_limits:
+            date.fromisoformat(item.day)
+        if len({(r.account_id, r.day) for r in self.risk_limits}) != len(self.risk_limits):
+            raise ValueError('Choose one risk limit per date and account.')
         for group in (self.plan, self.prompts, self.windows, self.regimes, self.frames,
                       self.setups, self.studies, self.checks):
             if len({row.id for row in group}) != len(group):
@@ -226,7 +238,7 @@ def _bucket_stats(items):
     }
 
 
-def _evaluate_period(all_days, start, end, linked, counting_days, custom_check_ids, setup=None):
+def _evaluate_period(all_days, start, end, linked, counting_days, custom_check_ids, setup=None, account_id=None):
     days = sorted((r for r in all_days if start <= r['day'] <= end), key=lambda r: r['day'], reverse=True)
     seen = set()
     lessons, records = [], []
@@ -258,6 +270,9 @@ def _evaluate_period(all_days, start, end, linked, counting_days, custom_check_i
                     continue
                 seen.add(link_id)
             if setup and card.get('playbook_setup') != setup:
+                continue
+            ids = daily_journal.card_accounts(card)
+            if account_id is not None and account_id not in ids:
                 continue
             has_match = True
             flags = {k: card.get(k) for k in CORE_CHECKS}
@@ -291,6 +306,7 @@ def _evaluate_period(all_days, start, end, linked, counting_days, custom_check_i
             disciplined = False if any_no else (True if all_core_yes else None)
 
             records.append({
+                'account_ids': ids,
                 'day': day,
                 'id': card['id'],
                 'symbol': (trade.symbol if trade is not None else card.get('symbol')) or '',
@@ -309,6 +325,8 @@ def _evaluate_period(all_days, start, end, linked, counting_days, custom_check_i
                 **flags,
             })
 
+        if account_id is not None and not has_match:
+            continue
         if (not setup or has_match) and (row.get('lesson') or '').strip():
             lessons.append({'day': day, 'text': row['lesson']})
         if setup and not has_match:
@@ -408,7 +426,7 @@ def _compute_analytics(records, custom_check_ids):
     return discipline_impact, rule_cost, scorecard
 
 
-def review(database, start, end, setup=None, book=None):
+def review(database, start, end, setup=None, book=None, account_id=None):
     """Only explicit Journal responses count. Deduplicate linked trades across periods."""
     all_days = daily_journal._raw_entries(database)
     start_date = date.fromisoformat(start)
@@ -429,14 +447,15 @@ def review(database, start, end, setup=None, book=None):
     custom_check_ids = [c['id'] for c in (book.get('checks') or []) if isinstance(c, dict) and c.get('id')]
 
     totals, custom_totals, lessons, records = _evaluate_period(
-        all_days, start, end, linked, counting_days, custom_check_ids, setup=setup,
+        all_days, start, end, linked, counting_days, custom_check_ids, setup=setup, account_id=account_id,
     )
     prev_totals, prev_custom_totals, _, _ = _evaluate_period(
-        all_days, prev_start, prev_end, linked, counting_days, custom_check_ids, setup=setup,
+        all_days, prev_start, prev_end, linked, counting_days, custom_check_ids, setup=setup, account_id=account_id,
     )
     discipline_impact, rule_cost, setup_scorecard = _compute_analytics(records, custom_check_ids)
 
     return {
+        **summarize(records, database.accounts(), account_id, book, start, end, totals, custom_totals),
         'metrics': totals,
         'custom_metrics': custom_totals,
         'previous_metrics': prev_totals,
@@ -740,7 +759,7 @@ def mount(app, config, workspace, db, journal_preview):
         return saved
 
     @app.get('/api/personal-playbook/review')
-    def get_review(start: date, end: date, request: Request, setup: Identifier | None = None,
+    def get_review(start: date, end: date, request: Request, setup: Identifier | None = None, account_id: int | None = None,
                    member=Depends(workspace)):
         journal_preview()
         if not 0 <= (end - start).days <= 365:
@@ -748,4 +767,4 @@ def mount(app, config, workspace, db, journal_preview):
         with app.state.workspaces.workspace_lock(member['key']):
             database = db(request, member)
             book = current(database, member)['book']
-            return review(database, start.isoformat(), end.isoformat(), setup, book=book)
+            return review(database, start.isoformat(), end.isoformat(), setup, book=book, account_id=account_id)

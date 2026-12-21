@@ -214,7 +214,7 @@ export function PlanCover() {
               type="button"
               className="pb-btn pb-cover-ghost"
               disabled={busy}
-              onClick={() => save(STARTER_BOOK)}
+              onClick={() => save({ ...STARTER_BOOK, risk_limits: book.risk_limits || [] })}
             >
               <Sparkles size={15} /> Load NQ template
             </button>

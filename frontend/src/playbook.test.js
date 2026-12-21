@@ -27,6 +27,8 @@ describe("Personal Playbook", () => {
       "2028-02-01",
       "2028-02-29",
     ]);
+    expect(periodDates("2028-05-31", "3 months")).toEqual(["2028-03-01", "2028-05-31"]);
+    expect(periodDates("2027-01-12", "3 months")).toEqual(["2026-10-13", "2027-01-12"]);
     expect(periodDates("2027-04-01", "Quarter")).toEqual([
       "2027-04-01",
       "2027-06-30",

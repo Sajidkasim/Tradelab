@@ -25,6 +25,9 @@ export function periodDates(day, period) {
     start.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
     end = new Date(start);
     end.setUTCDate(start.getUTCDate() + 6);
+  } else if (period === "3 months") {
+    const last = new Date(Date.UTC(y, m - 2, 0)).getUTCDate();
+    start = new Date(Date.UTC(y, m - 3, Math.min(d.getUTCDate(), last) + 1));
   } else if (period !== "Day") {
     const months = period === "Year" ? 12 : period === "Quarter" ? 3 : 1,
       first = Math.floor(m / months) * months;
