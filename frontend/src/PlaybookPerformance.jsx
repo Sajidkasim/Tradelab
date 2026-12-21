@@ -1,3 +1,4 @@
+import { Drawdown } from './AccountDrawdown';
 import React, { useState } from "react";
 import FloatingAura from "./FloatingAura";
 import { useBook } from "./PlaybookEditor";
@@ -72,6 +73,10 @@ export function Performance({ data, account, setView, day }) {
     </> : <div className="pb-card pb-row"><div><h2>No trades in this selection</h2>
       <p>Link a Journal trade to its account and record the initial risk and result.</p></div>
       <a className="pb-btn" href={"/journal?day=" + day}>Open Journal</a></div>}
+    {account && data.drawdowns?.[account.id] && <section className="pb-card">
+      <div className="pb-row"><b>Account drawdown · Full history</b><a href="/journal?view=accounts">Journal accounts ↗</a></div>
+      <Drawdown value={data.drawdowns[account.id]}/>
+    </section>}
     {account ? <Limits key={account.id} id={account.id}/> :
       <small>Choose a Journal account to set a limit. Shared trades count once against the lowest limit when every linked account has one.</small>}
   </>;
@@ -97,7 +102,7 @@ export function Accounts({ data, account, select }) {
         {list.map(a => {
           const related = data.accounts.find(b => b.id === a.from || b.from === a.id);
           return <div key={a.id} className="pb-row pr-account"><div><b>{a.name}</b>
-            <small>{a.type} · {a.status}{related && " · Linked to " + related.name}</small></div>
+            <small>{a.type} · {a.status}{related && " · Linked to " + related.name}</small><Drawdown value={data.drawdowns?.[a.id]}/></div>
             <button className="pb-btn" onClick={() => select(String(a.id))}>Review trades →</button></div>;
         })}
       </section>

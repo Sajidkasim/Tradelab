@@ -100,7 +100,7 @@ def entries(database, month=None, query='', entry_filter='all'):
     result = [with_day_result(database, row, replay_ids=replay_ids, trades_by_id=trades_by_id,
                               counting_days=counting_days) for row in raw_rows]
     if entry_filter in ('win', 'loss'):
-        active, _ = _scope_accounts(database.accounts())
+        active, _ = _scope_accounts(account_drawdowns(database)[0])
         active_ids = {account.id for account in active}
         result = [row for row in result if outcome(_scoped_day_pnl(row, active_ids, True, require_complete=True)[0]) == entry_filter]
     return result
@@ -470,11 +470,11 @@ def equity_and_insights(database, scope='active', account_id=None):
     """Compute active-first equity curve, discipline/mindset stats and prop-firm ROI in Python."""
     if scope not in VALID_SCOPES:
         scope = 'active'
-    accounts = database.accounts()
+    rows = entries(database)
+    accounts, _ = account_drawdowns(database, rows)
     selected_accounts, include_unassigned = _scope_accounts(accounts, scope=scope, account_id=account_id)
     target_ids = {a.id for a in selected_accounts}
     starting = round(sum(float(a.starting_balance or 0.0) for a in selected_accounts), 2)
-    rows = entries(database)
     capital_by_day = defaultdict(float)
     for account in selected_accounts:
         if account.activated_on:
@@ -694,3 +694,75 @@ def transcribe_audio(content: bytes, *, filename: str = 'voice-note.webm', conte
                 raise
     account_id, token = cf_creds
     return _transcribe_via_cloudflare(content, account_id, token)
+
+
+DRAWDOWN_KEY = 'journal_drawdown_rules_v1'
+
+
+def save_drawdown(database, account_id, rule):
+    rules = database.get_setting(DRAWDOWN_KEY, {})
+    if rule:
+        rules[str(account_id)] = rule
+    else:
+        rules.pop(str(account_id), None)
+    database.set_setting(DRAWDOWN_KEY, rules)
+
+
+def account_drawdowns(database, rows=None):
+    """Derive breaches from the complete Journal, so corrections also undo false flags."""
+    from dataclasses import replace
+    from decimal import Decimal
+
+    accounts = database.accounts()
+    rules = database.get_setting(DRAWDOWN_KEY, {})
+    if not rules:
+        return accounts, {}
+    history = defaultdict(list)
+    for row in reversed(entries(database) if rows is None else rows):
+        excluded = set(row.get('excluded_trade_ids', []))
+        cards = [t for t in row['trades'] if t['id'] not in excluded]
+        pairs = zip(cards, row['trade_results'])
+        for card, result in sorted(pairs, key=lambda pair: pair[0].get('time') or '99:99'):
+            ids = card_accounts(result)
+            net = result.get('net_pnl')
+            for aid in ids:
+                if str(aid) in rules:
+                    history[aid].append((row['day'], None if net is None else
+                                         Decimal(str(round(float(net) / len(ids), 2))), len(ids) > 1))
+    details = {}
+    for index, account in enumerate(accounts):
+        rule = rules.get(str(account.id))
+        if not rule or account.account_type not in ('Eval', 'Funded'):
+            continue
+        mode = rule['mode']
+        amount = Decimal(str(rule['amount']))
+        balance = peak = Decimal(str(account.starting_balance))
+        floor = balance - amount
+        breach = None
+        missing = shared = False
+        trades = history[account.id]
+        for i, (day, net, split) in enumerate(trades):
+            if account.activated_on and day < account.activated_on:
+                continue
+            if account.closed_at and day > account.closed_at:
+                continue
+            if net is None:
+                missing = True
+                break
+            shared |= split
+            balance += net
+            if mode == 'daily' and i + 1 < len(trades) and trades[i+1][0] == day:
+                continue
+            peak = max(peak, balance)
+            if mode != 'static':
+                floor = peak - amount
+            if balance < floor:
+                breach = day
+                break
+        auto = account.status == 'active' and breach is not None
+        if auto:
+            accounts[index] = replace(account, status='blown', closed_at=breach)
+        details[account.id] = {**rule, 'balance': float(balance), 'floor': float(floor),
+                               'remaining': float(balance - floor), 'peak': float(peak),
+                               'breach': breach, 'auto': auto, 'missing': missing, 'shared': shared}
+    return accounts, details

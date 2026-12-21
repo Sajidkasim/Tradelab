@@ -284,6 +284,8 @@ def _evaluate_period(all_days, start, end, linked, counting_days, custom_check_i
                 count_in(custom_totals, cid, custom_vals.get(cid))
 
             net_pnl = trade.net_pnl if trade is not None else card.get('net_pnl')
+            if account_id is not None and len(ids) > 1 and net_pnl is not None:
+                net_pnl = round(float(net_pnl) / len(ids), 2)
             risk_amount = trade.initial_risk if trade is not None else card.get('risk_amount')
             card_outcome = (
                 daily_journal.outcome(net_pnl)
@@ -454,8 +456,10 @@ def review(database, start, end, setup=None, book=None, account_id=None):
     )
     discipline_impact, rule_cost, setup_scorecard = _compute_analytics(records, custom_check_ids)
 
+    accounts, drawdowns = daily_journal.account_drawdowns(database)
     return {
-        **summarize(records, database.accounts(), account_id, book, start, end, totals, custom_totals),
+        **summarize(records, accounts, account_id, book, start, end, totals, custom_totals),
+        'drawdowns': drawdowns,
         'metrics': totals,
         'custom_metrics': custom_totals,
         'previous_metrics': prev_totals,

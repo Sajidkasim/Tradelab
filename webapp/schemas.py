@@ -9,7 +9,13 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class DrawdownRule(StrictModel):
+    mode: Literal["static", "trailing", "daily"]
+    amount: float = Field(gt=0, le=1000000000, multiple_of=0.01)
+
+
 class JournalAccount(StrictModel):
+    drawdown: DrawdownRule | None = None
     name: Annotated[str, Field(min_length=1, max_length=120)]
     starting_balance: Annotated[float, Field(gt=0)]
     account_type: Literal["Funded", "Eval", "Personal"]
@@ -22,6 +28,7 @@ class JournalAccount(StrictModel):
 
 
 class JournalFundedSetup(StrictModel):
+    drawdown: DrawdownRule | None = None
     name: Annotated[str, Field(min_length=1, max_length=120)]
     starting_balance: Annotated[float, Field(gt=0)]
     firm: str = Field(default="", max_length=60)

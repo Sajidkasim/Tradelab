@@ -78,7 +78,7 @@ def send_journal_reset_code(provider, sender, secret, recipient, code):
 def journal_reset_snapshot(database):
     records = {**database.settings_with_prefix(daily_journal.PREFIX),
                **database.settings_with_prefix(daily_journal.TRASH_PREFIX)}
-    for key in (daily_journal.PRESETS_KEY, journal_replay.KEY, journal_preferences.KEY, primax_memory.KEY):
+    for key in (daily_journal.DRAWDOWN_KEY, daily_journal.PRESETS_KEY, journal_replay.KEY, journal_preferences.KEY, primax_memory.KEY):
         records[key] = database.get_setting(key, {})
     accounts = [asdict(account) for account in database.accounts()]
     retained = database.accounts_with_history()
@@ -124,8 +124,14 @@ def mount(app, config, workspace, check_write, db):
         binding = json.dumps([member["key"], member["email"], request.session["csrf"], code])
         return hmac.digest(config.secret.encode(), binding.encode(), "sha256")
 
+    def account_views(database):
+        accounts, details = daily_journal.account_drawdowns(database)
+        return {a.id: {**asdict(a), **({'drawdown': details[a.id]} if a.id in details else {})}
+                for a in accounts}
+
     def write_journal_account(database, payload, account_id=None):
         values = payload.model_dump(exclude_unset=True)
+        rule = values.pop('drawdown', None)
         values["name"] = values["name"].strip()
         if not values["name"]:
             raise HTTPException(422, "Enter an account name.")
@@ -160,11 +166,13 @@ def mount(app, config, workspace, check_write, db):
             account.id = database.upsert_account(account)
         except IntegrityError:
             raise HTTPException(409, "An account with that name already exists.") from None
-        return asdict(account)
+        if 'drawdown' in payload.model_fields_set or account.account_type == 'Personal':
+            daily_journal.save_drawdown(database, account.id, rule if account.account_type != 'Personal' else None)
+        return account_views(database)[account.id]
 
     @app.get("/api/journal-accounts")
     def journal_accounts(request: Request, member=Depends(workspace)):
-        return [asdict(account) for account in db(request, member).accounts()]
+        return list(account_views(db(request, member)).values())
 
     @app.get("/api/journal-accounts/presets")
     def get_journal_account_presets(request: Request, member=Depends(workspace)):
@@ -208,6 +216,8 @@ def mount(app, config, workspace, check_write, db):
         )
         database = db(request, member)
         with app.state.workspaces.workspace_lock(member["key"]):
+            if account_views(database).get(account_id, {}).get('status') == 'blown':
+                raise HTTPException(409, "A blown account cannot be promoted.")
             try:
                 linked = database.promote_evaluation(account_id, funded, date.today().isoformat())
             except IntegrityError:
@@ -215,9 +225,11 @@ def mount(app, config, workspace, check_write, db):
             if linked is None:
                 raise HTTPException(409, "Choose an active or passed evaluation from your Journal.")
             evaluation_id, funded_id = linked
-            accounts = {account.id: account for account in database.accounts()}
+            if payload.drawdown:
+                daily_journal.save_drawdown(database, funded_id, payload.drawdown.model_dump())
+            accounts = account_views(database)
             app.state.workspaces.bump(member["key"])
-            return {"evaluation": asdict(accounts[evaluation_id]), "funded": asdict(accounts[funded_id])}
+            return {"evaluation": accounts[evaluation_id], "funded": accounts[funded_id]}
 
     @app.delete("/api/journal-accounts/{account_id}")
     def remove_journal_account(account_id: int, request: Request, member=Depends(workspace)):
@@ -237,6 +249,7 @@ def mount(app, config, workspace, check_write, db):
                 if len(accounts) == 1:
                     raise HTTPException(409, "Keep at least one account for trades and imports.")
                 raise HTTPException(409, "This account has linked trades and cannot be deleted.")
+            daily_journal.save_drawdown(database, account_id, None)
             app.state.workspaces.bump(member["key"])
         return {"deleted": account_id}
 

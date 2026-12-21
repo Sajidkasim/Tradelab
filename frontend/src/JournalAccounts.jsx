@@ -1,3 +1,4 @@
+import { Drawdown, DrawdownFields, drawdownPayload } from './AccountDrawdown';
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, ChevronDown, Flame, Plus, RotateCcw, Wallet } from 'lucide-react';
 import { api } from './api';
@@ -69,6 +70,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
       activated_on = '',
     } = draft;
     const payload = {
+      drawdown: drawdownPayload(draft),
       name: name.trim(),
       starting_balance: Number(starting_balance),
       account_type,
@@ -100,10 +102,11 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
     setDraft({
       ...blank,
       ...account,
+      status: account.drawdown?.auto ? 'active' : account.status,
       firm: account.firm || '',
       fee_paid: account.fee_paid ? String(account.fee_paid) : '',
       payouts_total: account.payouts_total ? String(account.payouts_total) : '',
-      closed_at: account.closed_at || '',
+      closed_at: account.drawdown?.auto ? '' : account.closed_at || '',
       activated_on: account.activated_on || '',
     });
   }
@@ -131,6 +134,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
         method: 'POST',
         body: {
           name: name.trim(), starting_balance: Number(starting_balance), firm: firm.trim(),
+          drawdown: drawdownPayload(fundedDraft),
           activated_on, fee_paid: Number(fee_paid || 0),
         },
       });
@@ -247,6 +251,8 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
           <Button variant="primary" onClick={() => setDraft({ ...blank })}><Plus size={15}/> Add account</Button>
         </div>
 
+        {statusFilter === 'active' && blownAccounts.some(a => a.drawdown?.auto) &&
+          <Button onClick={() => setStatusFilter('blown')}>View automatic breaches ({blownAccounts.filter(a => a.drawdown?.auto).length}) →</Button>}
         {hasLedger && (
           <div className="pj-prop-ledger" aria-label="Prop firm ledger">
             <div><span>Active capital</span><strong>{size.format(activeCapital)}</strong></div>
@@ -281,6 +287,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
                   {evaluation && ' · From ' + evaluation.name}
                   {account.closed_at && ` · ${st === 'passed' ? 'Passed' : 'Blown'} ${account.closed_at}`}
                 </small>
+                <Drawdown value={account.drawdown}/>
               </div>
               <div className="settings-actions pj-account-actions">
                 {successor && <Button disabled={busy} onClick={() => {
@@ -300,7 +307,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
                     <Flame size={13}/> Blown
                   </Button>
                 )}
-                {st !== 'active' && !successor && (
+                {st !== 'active' && !successor && !account.drawdown?.auto && (
                   <Button disabled={busy} onClick={() => quickStatus(account, 'active')} aria-label={`Reactivate ${account.name}`}>
                     <RotateCcw size={13}/> Reactivate
                   </Button>
@@ -322,6 +329,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
           <Field label="Account type"><select value={draft.account_type} disabled={Boolean(draft.funded_from_account_id || fundedByEvaluation.has(draft.id))} onChange={e => setDraft({ ...draft, account_type: e.target.value })}>
             {['Funded', 'Eval', 'Personal'].map(type => <option key={type}>{type}</option>)}
           </select></Field>
+          <DrawdownFields draft={draft} update={setDraft}/>
           <Field label="Prop firm / broker"><input maxLength={60} placeholder="Optional · e.g. Topstep, Apex" value={draft.firm || ''} onChange={e => setDraft({ ...draft, firm: e.target.value })}/></Field>
           <Field label="Status"><select value={draft.status || 'active'} disabled={fundedByEvaluation.has(draft.id)} onChange={e => setDraft({ ...draft, status: e.target.value })}>
             <option value="active">Active</option>
@@ -331,6 +339,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
           <Field label="Fee paid ($)"><input type="number" min="0" step="0.01" placeholder="Optional · e.g. 149" value={draft.fee_paid ?? ''} onChange={e => setDraft({ ...draft, fee_paid: e.target.value })}/></Field>
           <Field label="Payouts withdrawn ($)"><input type="number" min="0" step="0.01" placeholder="Optional · e.g. 2000" value={draft.payouts_total ?? ''} onChange={e => setDraft({ ...draft, payouts_total: e.target.value })}/></Field>
         </div>
+        {draft.drawdown?.auto && <p>Journal applies Blown automatically while the breach remains. Correct the trades or drawdown settings to recalculate.</p>}
         {draft.account_type === 'Funded' && <Field label="Activation date">
           <input type="date" value={draft.activated_on || ''} onChange={e => setDraft({ ...draft, activated_on: e.target.value })}/>
         </Field>}
@@ -359,6 +368,7 @@ export default function JournalAccounts({ accounts, setAccounts, standalone = fa
           <Field label="Activation date">
             <input required type="date" value={fundedDraft.activated_on} onChange={e => setFundedDraft({ ...fundedDraft, activated_on: e.target.value })}/>
           </Field>
+          <DrawdownFields draft={fundedDraft} update={setFundedDraft}/>
           <Field label="Activation fee ($)">
             <input type="number" min="0" max="1000000" step="0.01" placeholder="Optional" value={fundedDraft.fee_paid} onChange={e => setFundedDraft({ ...fundedDraft, fee_paid: e.target.value })}/>
           </Field>

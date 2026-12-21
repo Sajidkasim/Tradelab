@@ -280,13 +280,13 @@ export default function JournalPage({theme = 'light'}) {
   }
 
   useEffect(() => {
-    if (!identity?.authenticated || journalRevision === 0) return;
+    if (!identity?.authenticated || (journalRevision === 0 && summaryRevision === 0)) return;
     const controller = new AbortController();
     api('/journal-accounts', {signal: controller.signal})
       .then((list) => { setCached('/journal-accounts', list); setAccounts(list); })
       .catch(() => {});
     return () => controller.abort();
-  }, [identity?.authenticated, journalRevision]);
+  }, [identity?.authenticated, journalRevision, summaryRevision]);
 
   const account = null;
 

@@ -312,10 +312,49 @@ def test_review_uses_journal_accounts_and_dated_risk(draft):
     first = client.get(url + f'&account_id={ids[0]}').json()
     assert first['portfolio']['failed'] == 1 and first['portfolio']['net'] == -50
     assert first['performance']['checked'] == 2 and first['performance']['within'] == 1
-    assert first['performance']['drawdown'] == 20
+    assert first['performance']['drawdown'] == 15  # half the shared loss plus the individual loss
     assert first['insights'][0]['title'] == 'Early entries'
     assert [l['text'] for l in first['lessons']] == ['6', '5']
     second = client.get(url + f'&account_id={ids[1]}').json()
     assert second['performance']['checked'] == 0
     assert second['portfolio']['failed'] == 0
     assert [l['text'] for l in second['lessons']] == ['7', '5']
+
+
+def test_prop_drawdown_journal_and_kpis(draft):
+    client, _, state = draft
+    login(client, state)
+    ids = []
+    for mode in ('static', 'trailing', 'daily', 'personal'):
+        resp = client.post('/api/journal-accounts', json={
+            'name': mode, 'starting_balance': 1000, 'account_type': 'Personal' if mode == 'personal' else 'Eval',
+            'drawdown': {'mode': 'trailing' if mode == 'personal' else mode, 'amount': 100}})
+        assert resp.status_code == 201
+        ids.append(resp.json()['id'])
+
+    def status():
+        return {a['name']: a for a in client.get('/api/journal-accounts').json()}
+
+    def record(day, amounts):
+        cards = [{'id': f'{day*10+i:032x}', 'time': f'10:0{i}', 'account_ids': ids, 'net_pnl': net}
+                 for i, net in enumerate(amounts)]
+        assert client.put(f'/api/journal/2026-01-0{day}', json={'trades': cards}).is_success
+
+    record(1, [800, -400])
+    assert status()['trailing']['status'] == 'active'
+    record(2, [-4, 100])
+    a = status()
+    assert a['trailing']['status'] == 'blown'
+    assert a['trailing']['closed_at'] == '2026-01-02'
+    assert a['trailing']['drawdown']['floor'] == 1100
+    assert a['daily']['drawdown']['floor'] == 1024
+    assert a['static']['drawdown']['floor'] == 900
+    record(3, [-1000])
+    a = status()
+    assert a['static']['status'] == a['daily']['status'] == 'blown'
+    assert a['personal']['status'] == 'active' and 'drawdown' not in a['personal']
+    summary = client.get(URL + '/review?start=2026-01-01&end=2026-01-31').json()
+    assert summary['portfolio']['failed'] == 3
+    assert summary['drawdowns'][str(ids[1])]['auto']
+    assert client.delete('/api/journal/2026-01-03').is_success
+    assert status()['static']['status'] == 'active'
